@@ -7,7 +7,7 @@
 use nilperit_format::pack::CipherSuite;
 use nilperit_format::{
     ChunkingProfile, DeltaEntry, HolderId, ItemKey, ItemRecord, LockFile, ObjectId, SnapshotHeader,
-    SnapshotId, SourceId, Statistics, VaultConfig, VaultId, join_config_file, plain_check_value,
+    SnapshotId, SourceId, Statistics, StoreConfig, StoreId, join_config_file, plain_check_value,
     split_config_file,
 };
 
@@ -44,10 +44,10 @@ fn profiles() -> [ChunkingProfile; 2] {
 fn a9_vault_config() {
     let file = hex(A9_FILE.trim());
     let (map, _) = split_config_file(&file).unwrap();
-    let config = VaultConfig::decode(map).unwrap();
+    let config = StoreConfig::decode(map).unwrap();
     assert_eq!(config.sequence, 1);
     assert_eq!(config.essentials.format_version, 0);
-    assert_eq!(config.essentials.vault_id, VaultId::from_bytes([0x11; 16]));
+    assert_eq!(config.essentials.store_id, StoreId::from_bytes([0x11; 16]));
     assert_eq!(config.essentials.cipher_suite, CipherSuite::Sealed);
     assert_eq!(config.essentials.hash, "blake3");
     assert_eq!(
@@ -62,9 +62,9 @@ fn a9_vault_config() {
 fn a13_journal_config() {
     let file = hex(A13_FILE.trim());
     let (map, check) = split_config_file(&file).unwrap();
-    let config = VaultConfig::decode(map).unwrap();
+    let config = StoreConfig::decode(map).unwrap();
     assert_eq!(config.sequence, 1);
-    assert_eq!(config.essentials.vault_id, VaultId::from_bytes([0x11; 16]));
+    assert_eq!(config.essentials.store_id, StoreId::from_bytes([0x11; 16]));
     assert_eq!(config.essentials.cipher_suite, CipherSuite::None);
     assert_eq!(config.essentials.read_public_key, None);
     assert_eq!(config.chunking_profiles, profiles());
@@ -146,8 +146,8 @@ fn a10_snapshot_header() {
     assert_eq!(header.statistics, Some(Statistics { items: 1, size: 5 }));
     // The copy of the essential fields is the one of the config of A.9.
     let file = hex(A9_FILE.trim());
-    let config = VaultConfig::decode(split_config_file(&file).unwrap().0).unwrap();
-    assert_eq!(header.vault, config.essentials);
+    let config = StoreConfig::decode(split_config_file(&file).unwrap().0).unwrap();
+    assert_eq!(header.store, config.essentials);
     assert_eq!(header.encode().unwrap(), stored);
 }
 
@@ -159,9 +159,9 @@ fn a13_snapshot_header_of_a_journal() {
     assert_eq!(header.statistics, Some(Statistics { items: 1, size: 5 }));
     // The copy of the essential fields is the one of the config of the journal.
     let file = hex(A13_FILE.trim());
-    let config = VaultConfig::decode(split_config_file(&file).unwrap().0).unwrap();
-    assert_eq!(header.vault, config.essentials);
-    assert_eq!(header.vault.cipher_suite, CipherSuite::None);
+    let config = StoreConfig::decode(split_config_file(&file).unwrap().0).unwrap();
+    assert_eq!(header.store, config.essentials);
+    assert_eq!(header.store.cipher_suite, CipherSuite::None);
     assert_eq!(header.encode().unwrap(), stored);
 }
 

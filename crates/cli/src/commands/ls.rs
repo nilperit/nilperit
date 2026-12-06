@@ -3,7 +3,7 @@
 //! A journal has no key, so this needs none. Names are shown: this is direct output to the
 //! person, and a list of what is in the journal is useless without them (AGENTS.md).
 
-use super::common::{OpenVault, open_vault, parse_source_id};
+use super::common::{OpenJournal, open_journal_folder, parse_source_id};
 use crate::cli::LsArgs;
 use crate::display::{size, time};
 use crate::environment::Environment;
@@ -11,9 +11,9 @@ use crate::error::CliError;
 use crate::exec::block_on;
 use crate::progress::{Reporter, Status, with_reporter};
 use nilperit_format::SourceId;
-use nilperit_reader::{Snapshots, Vault};
+use nilperit_journal::source_id;
+use nilperit_reader::{Snapshots, Store};
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::source_id;
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -33,11 +33,11 @@ pub fn run(
     // The list is made while the reporter shows the progress, and written when it is gone, so
     // that no line of progress is between the rows.
     let (listing, warnings) = with_reporter(err, env.progress, |reporter| {
-        let OpenVault {
-            vault,
+        let OpenJournal {
+            store: vault,
             index,
             snapshots,
-        } = open_vault(&args.journal, reporter)?;
+        } = open_journal_folder(&args.journal, reporter)?;
         let mut warnings = Warnings {
             packs: index.skipped().len(),
             snapshots: snapshots.skipped().len(),
@@ -133,7 +133,7 @@ impl Warnings {
 /// snapshot. The journal does not keep the names of the sources yet, only their IDs.
 fn sources(
     out: &mut dyn Write,
-    vault: &Vault<FsTarget>,
+    vault: &Store<FsTarget>,
     index: &nilperit_reader::PackIndex,
     snapshots: &Snapshots,
     warnings: &mut Warnings,
@@ -185,7 +185,7 @@ fn sources(
 /// The items of one source, sorted by name.
 fn items(
     out: &mut dyn Write,
-    vault: &Vault<FsTarget>,
+    vault: &Store<FsTarget>,
     index: &nilperit_reader::PackIndex,
     snapshots: &Snapshots,
     source: &SourceId,

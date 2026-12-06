@@ -66,8 +66,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "vault_config"
-path = "fuzz_targets/vault_config.rs"
+name = "store_config"
+path = "fuzz_targets/store_config.rs"
 test = false
 doc = false
 bench = false

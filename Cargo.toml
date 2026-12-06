@@ -11,14 +11,15 @@ repository = "https://github.com/nilperit/nilperit"
 publish = false
 
 # Dependency direction is strictly one-way (ADR 0014):
-#   format, crypto -> reader -> writer
+#   format, crypto -> reader -> journal -> collectors, vault
 [workspace.dependencies]
 nilperit-format = { path = "crates/format" }
 nilperit-crypto = { path = "crates/crypto" }
 nilperit-reader = { path = "crates/reader" }
-nilperit-writer = { path = "crates/writer" }
+nilperit-journal = { path = "crates/journal" }
+nilperit-vault = { path = "crates/vault" }
 nilperit-target-fs = { path = "crates/target-fs" }
-nilperit-connector-fs = { path = "crates/connector-fs" }
+nilperit-collector-fs = { path = "crates/collector-fs" }
 nilperit-fuzz = { path = "crates/fuzz" }
 
 [workspace.lints.rust]

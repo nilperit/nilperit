@@ -18,7 +18,7 @@
 //! - **No special bits.** The permission bits are restored with `0o777`. A setuid, setgid or
 //!   sticky bit in the journal is not applied.
 
-use super::common::{OpenVault, open_vault, parse_source_id};
+use super::common::{OpenJournal, open_journal_folder, parse_source_id};
 use crate::cli::RestoreArgs;
 use crate::display::size;
 use crate::environment::Environment;
@@ -26,8 +26,8 @@ use crate::error::CliError;
 use crate::exec::block_on;
 use crate::progress::{Reporter, Status, with_reporter};
 use nilperit_format::{ItemRecord, SourceId};
+use nilperit_journal::source_id;
 use nilperit_reader::ContentError;
-use nilperit_writer::source_id;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -70,12 +70,12 @@ fn restore_source(
     filter: Option<&[u8]>,
     reporter: &Reporter<'_, '_>,
 ) -> Result<Report, CliError> {
-    let open = open_vault(&args.journal, reporter)?;
+    let open = open_journal_folder(&args.journal, reporter)?;
     let source = choose_source(&open, args.name.as_deref(), by_id)?;
     let head = open.snapshots.head(&source).ok_or(CliError::NoSuchSource)?;
     reporter.report(Status::step("Reading the journal"));
     let state =
-        block_on(open.vault.replay_journal(&open.index, head)).map_err(CliError::Journal)?;
+        block_on(open.store.replay_journal(&open.index, head)).map_err(CliError::Journal)?;
 
     // The item records give the names. Items whose record cannot be read cannot be named,
     // and so they cannot be restored.
@@ -88,7 +88,7 @@ fn restore_source(
             done as u64,
             total_records,
         ));
-        match block_on(open.vault.read_item(&open.index, key, item)) {
+        match block_on(open.store.read_item(&open.index, key, item)) {
             Ok(record) => records.push(record),
             Err(_) => unreadable_records += 1,
         }
@@ -151,7 +151,7 @@ fn restore_source(
 
 /// The source to restore: the one that the person named, or the only one of the vault.
 fn choose_source(
-    open: &OpenVault,
+    open: &OpenJournal,
     name: Option<&str>,
     by_id: Option<SourceId>,
 ) -> Result<SourceId, CliError> {
@@ -439,7 +439,7 @@ fn temporary_name() -> String {
 }
 
 fn restore_item(
-    open: &OpenVault,
+    open: &OpenJournal,
     root: &Path,
     record: &ItemRecord,
     written: &mut dyn FnMut(u64),
@@ -481,7 +481,7 @@ fn restore_item(
 /// and the whole content, and the size must be the size of the record. The time and the
 /// permission bits are set before the file gets its name.
 fn write_verified(
-    open: &OpenVault,
+    open: &OpenJournal,
     path: &Path,
     record: &ItemRecord,
     progress: &mut dyn FnMut(u64),
@@ -493,7 +493,7 @@ fn write_verified(
         .map_err(|e| Reason::Io(e.kind()))?;
     let mut written: u64 = 0;
     for content in &record.content {
-        let result = block_on(open.vault.read_content(&open.index, content, |chunk| {
+        let result = block_on(open.store.read_content(&open.index, content, |chunk| {
             written += chunk.len() as u64;
             progress(written);
             file.write_all(chunk)

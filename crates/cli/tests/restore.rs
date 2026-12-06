@@ -5,12 +5,12 @@ mod common;
 
 use common::{Made, TempDir, block_on, env, init, nilperit, write};
 use nilperit_format::SourceId;
-use nilperit_reader::Vault;
-use nilperit_reader::layout::pack_path;
-use nilperit_target_fs::FsTarget;
-use nilperit_writer::{
+use nilperit_journal::{
     Changes, Connector, ConnectorError, SourceItem, SyncOptions, WriterLock, source_id, sync,
 };
+use nilperit_reader::Store;
+use nilperit_reader::layout::pack_path;
+use nilperit_target_fs::FsTarget;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -130,7 +130,6 @@ fn sync_items(made: &Made, name: &str, items: Vec<(&[u8], &[u8])>) -> SourceId {
     );
     block_on(sync(
         &lock,
-        None,
         source,
         &mut connector,
         &SyncOptions::default(),
@@ -553,7 +552,7 @@ fn a_damaged_chunk_fails_that_file_and_leaves_no_partial_file() {
 
     // Flip a byte inside a chunk of the big file: its first chunk is the largest chunk.
     let target = FsTarget::new(&made.journal);
-    let vault = block_on(Vault::open_journal(&target)).unwrap();
+    let vault = block_on(Store::open_journal(&target)).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let (pack, entry) = index
         .packs()

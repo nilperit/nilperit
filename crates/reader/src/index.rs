@@ -6,8 +6,8 @@
 
 use crate::layout::{PACKS_DIR, parse_pack_path};
 use crate::pack::{ObjectReadError, Pack, PackOpenError};
+use crate::store::Store;
 use crate::target::{Target, TargetError};
-use crate::vault::Vault;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use nilperit_format::{ObjectId, PackName};
@@ -49,7 +49,7 @@ impl PackIndex {
     }
 }
 
-impl<T: Target> Vault<T> {
+impl<T: Target> Store<T> {
     /// Opens every pack of the vault and indexes its objects.
     ///
     /// A file in `packs/` whose name is not a pack name is ignored. A pack that
@@ -118,7 +118,7 @@ mod tests {
     use alloc::vec;
     use nilperit_format::{Compression, KeyClass};
 
-    fn vault(packs: &[&[u8]]) -> Vault<MemoryTarget> {
+    fn vault(packs: &[&[u8]]) -> Store<MemoryTarget> {
         vault_with(packs, &[])
     }
 
@@ -189,7 +189,7 @@ mod tests {
         target.insert(&pack_path(&pack_name(&a)), a.clone());
         target.insert("packs/ab/temporary", vec![1, 2, 3]);
         target.insert("packs/notes.txt", vec![1, 2, 3]);
-        let vault = block_on(Vault::open(
+        let vault = block_on(Store::open(
             target,
             nilperit_crypto::Keys::from_seed(&test_seed()),
         ))

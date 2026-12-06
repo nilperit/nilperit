@@ -8,9 +8,9 @@
 //! Layering (ADR 0014): this crate is above the writer. The reader and the
 //! reader-only tools must not depend on it.
 
+use nilperit_journal::WriteTarget;
 use nilperit_reader::layout::LOCK_PATH;
 use nilperit_reader::{Target, TargetError};
-use nilperit_writer::WriteTarget;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Range;

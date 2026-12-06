@@ -1,7 +1,7 @@
 //! The errors of the program. A message tells what went wrong. It never has keys or content.
 
-use nilperit_reader::{JournalError, VaultError};
-use nilperit_writer::{InitError, LockError, SyncError};
+use nilperit_journal::{InitError, LockError, SyncError};
+use nilperit_reader::{JournalError, StoreError};
 use std::fmt;
 use std::io;
 
@@ -24,7 +24,7 @@ pub enum CliError {
     /// The run failed.
     Sync(SyncError),
     /// The journal cannot be opened.
-    Vault(VaultError),
+    Store(StoreError),
     /// The ID of a source is not 32 hexadecimal characters.
     BadSourceId,
     /// The journal has no source with that name or ID.
@@ -55,10 +55,10 @@ impl fmt::Display for CliError {
                 "another run has the writer lock of this journal (its last sign of life was {age} s ago). \
                  If no run is active, the lock can be taken over after {stale} s of silence"
             ),
-            Self::Vault(VaultError::NoValidConfig) => f.write_str(
+            Self::Store(StoreError::NoValidConfig) => f.write_str(
                 "no valid journal config: the folder is not a journal, its config is damaged, or it is a sealed vault, which these commands cannot read",
             ),
-            Self::Vault(e) => e.fmt(f),
+            Self::Store(e) => e.fmt(f),
             Self::BadSourceId => f.write_str("a source ID is 32 hexadecimal characters"),
             Self::NoSuchSource => f.write_str("the journal has no source with that name or ID"),
             Self::Journal(e) => write!(f, "the journal of the source cannot be read: {e}"),
@@ -90,7 +90,7 @@ impl From<SyncError> for CliError {
     fn from(e: SyncError) -> Self {
         match e {
             // The same message as `ls` and `restore` give for a folder that is not a journal.
-            SyncError::Vault(e) => Self::Vault(e),
+            SyncError::Store(e) => Self::Store(e),
             other => Self::Sync(other),
         }
     }

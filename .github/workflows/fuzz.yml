@@ -57,7 +57,7 @@ jobs:
           - item_record
           - delta_entry
           - snapshot_header
-          - vault_config
+          - store_config
           - lock_file
           - object_table
           - pack_parts

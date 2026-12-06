@@ -12,7 +12,7 @@ use crate::fields::{
 };
 use crate::ids::{ObjectId, SnapshotId, SourceId};
 use crate::object_type;
-use crate::vault_config::VaultEssentials;
+use crate::store_config::StoreEssentials;
 
 const KEY_SOURCE_ID: u64 = 1;
 const KEY_SNAPSHOT_ID: u64 = 2;
@@ -22,7 +22,7 @@ const KEY_PARENT_SNAPSHOT: u64 = 5;
 const KEY_JOURNAL_ENTRY: u64 = 6;
 const KEY_JOURNAL_SEQUENCE: u64 = 7;
 const KEY_STATISTICS: u64 = 8;
-const KEY_VAULT: u64 = 9;
+const KEY_STORE: u64 = 9;
 
 const STAT_ITEMS: u64 = 1;
 const STAT_SIZE: u64 = 2;
@@ -55,8 +55,8 @@ pub struct SnapshotHeader {
     pub journal_sequence: u64,
     /// The statistics. Not present when the writer has none.
     pub statistics: Option<Statistics>,
-    /// A copy of the essential fields of the vault config.
-    pub vault: VaultEssentials,
+    /// A copy of the essential fields of the store config.
+    pub store: StoreEssentials,
 }
 
 impl SnapshotHeader {
@@ -93,7 +93,7 @@ impl SnapshotHeader {
                 ]),
             ));
         }
-        fields.push((KEY_VAULT, self.vault.encode_map()));
+        fields.push((KEY_STORE, self.store.encode_map()));
         Ok(Envelope::encode(
             Self::TYPE_ID,
             Self::SCHEMA,
@@ -142,7 +142,7 @@ impl SnapshotHeader {
                 KEY_JOURNAL_SEQUENCE,
             )?,
             statistics,
-            vault: VaultEssentials::decode_map(fields.require(KEY_VAULT)?, KEY_VAULT)?,
+            store: StoreEssentials::decode_map(fields.require(KEY_STORE)?, KEY_STORE)?,
         })
     }
 }
@@ -154,12 +154,12 @@ mod tests {
 
     use super::*;
     use crate::fields::{raw_object, with_field, write_text};
-    use crate::ids::VaultId;
+    use crate::ids::StoreId;
 
-    fn vault() -> VaultEssentials {
-        VaultEssentials {
+    fn vault() -> StoreEssentials {
+        StoreEssentials {
             format_version: 0,
-            vault_id: VaultId::from_bytes([0x11; 16]),
+            store_id: StoreId::from_bytes([0x11; 16]),
             cipher_suite: crate::pack::CipherSuite::Sealed,
             hash: String::from("blake3"),
             read_public_key: Some(vec![1, 2, 3]),
@@ -176,7 +176,7 @@ mod tests {
             journal_entry: ObjectId::from_bytes([4; 32]),
             journal_sequence: 1,
             statistics: None,
-            vault: vault(),
+            store: vault(),
         }
     }
 
@@ -201,7 +201,7 @@ mod tests {
             (KEY_TIME, write_i64(0)),
             (KEY_JOURNAL_ENTRY, write_bytes(&[4; 32])),
             (KEY_JOURNAL_SEQUENCE, write_u64(1)),
-            (KEY_VAULT, vault().encode_map()),
+            (KEY_STORE, vault().encode_map()),
         ]
     }
 
@@ -224,7 +224,7 @@ mod tests {
             KEY_TIME,
             KEY_JOURNAL_ENTRY,
             KEY_JOURNAL_SEQUENCE,
-            KEY_VAULT,
+            KEY_STORE,
         ] {
             let stored = raw_object(SnapshotHeader::TYPE_ID, &with_field(&base(), key, None));
             assert_eq!(
@@ -264,8 +264,8 @@ mod tests {
             Err(ObjectError::BadField(KEY_JOURNAL_ENTRY))
         );
         assert_eq!(
-            decode(KEY_VAULT, write_bytes(&[1])),
-            Err(ObjectError::BadField(KEY_VAULT))
+            decode(KEY_STORE, write_bytes(&[1])),
+            Err(ObjectError::BadField(KEY_STORE))
         );
         // Statistics must have both numbers.
         let only_items = write_map(&[(STAT_ITEMS, write_u64(1))]);
@@ -283,7 +283,7 @@ mod tests {
     fn rejects_a_newer_format_version_and_unknown_algorithms() {
         let mut newer = vault();
         newer.format_version = 1;
-        let fields = with_field(&base(), KEY_VAULT, Some(newer.encode_map()));
+        let fields = with_field(&base(), KEY_STORE, Some(newer.encode_map()));
         assert_eq!(
             SnapshotHeader::decode(&raw_object(SnapshotHeader::TYPE_ID, &fields)),
             Err(ObjectError::NewerFormat(1))
@@ -296,7 +296,7 @@ mod tests {
         suite.push((4, write_text("aes-gcm")));
         suite.sort_by_key(|(key, _)| *key);
         for map in [other.encode_map(), write_map(&suite)] {
-            let fields = with_field(&base(), KEY_VAULT, Some(map));
+            let fields = with_field(&base(), KEY_STORE, Some(map));
             assert_eq!(
                 SnapshotHeader::decode(&raw_object(SnapshotHeader::TYPE_ID, &fields)),
                 Err(ObjectError::UnknownAlgorithm)

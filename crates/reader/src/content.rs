@@ -3,8 +3,8 @@
 use crate::index::PackIndex;
 use crate::journal::ItemState;
 use crate::pack::ObjectReadError;
+use crate::store::Store;
 use crate::target::Target;
-use crate::vault::Vault;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 use core::fmt;
@@ -40,7 +40,7 @@ impl<E: fmt::Display> fmt::Display for ContentError<E> {
 
 impl<E: fmt::Debug + fmt::Display> core::error::Error for ContentError<E> {}
 
-impl<T: Target> Vault<T> {
+impl<T: Target> Store<T> {
     /// Reads the item record of an item that the journal replay found.
     ///
     /// It checks that the item key is the key of the source and the native ID in
@@ -194,7 +194,7 @@ mod tests {
     }
 
     /// A vault with one pack that holds the objects, and its index.
-    fn store(objects: Vec<TestObject>) -> (Vault<crate::MemoryTarget>, PackIndex) {
+    fn store(objects: Vec<TestObject>) -> (Store<crate::MemoryTarget>, PackIndex) {
         let (bytes, _) = build_pack(&TestKeys::from_seed(&test_seed()), &objects);
         let vault = vault_with(&[&bytes], &[]);
         let index = block_on(vault.scan_packs()).unwrap();
@@ -211,7 +211,7 @@ mod tests {
     }
 
     fn collect(
-        vault: &Vault<crate::MemoryTarget>,
+        vault: &Store<crate::MemoryTarget>,
         index: &PackIndex,
         id: &ObjectId,
     ) -> Result<Vec<u8>, ContentError> {

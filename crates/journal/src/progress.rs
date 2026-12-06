@@ -24,7 +24,7 @@ pub struct Counts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     /// The run reads the packs and the snapshot headers of the vault.
-    OpeningVault,
+    OpeningStore,
     /// The run reads the journal of the source, to know what the vault has.
     ReplayingJournal,
     /// The connector gets the list of items from the source. A source that is far away

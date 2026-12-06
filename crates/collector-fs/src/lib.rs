@@ -31,7 +31,7 @@ mod item;
 mod walk;
 
 use crate::walk::Walk;
-use nilperit_writer::{Changes, Connector, ConnectorError};
+use nilperit_journal::{Changes, Connector, ConnectorError};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

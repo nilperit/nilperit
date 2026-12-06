@@ -3,7 +3,7 @@
 //! Layering (ADR 0014): all access to the target goes through a trait, so the browser
 //! can use `fetch` and native code can use the file system. Builds for
 //! `wasm32-unknown-unknown`. No network clients, no OAuth crates, no specific
-//! async runtime. Must never depend on `nilperit-writer`.
+//! async runtime. Must never depend on `nilperit-journal`.
 //!
 //! This crate is `no_std` (with `alloc`), like the format and crypto crates.
 
@@ -28,10 +28,10 @@ pub mod memory_target;
 pub mod no_keys;
 pub mod pack;
 pub mod snapshot;
+pub mod store;
 pub mod target;
 #[cfg(test)]
 mod test_util;
-pub mod vault;
 
 pub use content::ContentError;
 pub use index::PackIndex;
@@ -40,5 +40,5 @@ pub use memory_target::MemoryTarget;
 pub use no_keys::NoKeys;
 pub use pack::{ObjectReadError, Pack, PackOpenError};
 pub use snapshot::{SnapshotRejected, Snapshots};
+pub use store::{Store, StoreError};
 pub use target::{Target, TargetError};
-pub use vault::{Vault, VaultError};

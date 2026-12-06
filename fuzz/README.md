@@ -11,7 +11,7 @@ finds a problem, and the tests catch it again (see `crates/fuzz/regressions/READ
 | Target | What it runs |
 |---|---|
 | `canonical` | the strict CBOR check, against another decoder |
-| `envelope`, `content_object`, `item_record`, `delta_entry`, `snapshot_header`, `vault_config`, `lock_file`, `object_table` | the decoders: strict input, and a round trip that changes nothing |
+| `envelope`, `content_object`, `item_record`, `delta_entry`, `snapshot_header`, `store_config`, `lock_file`, `object_table` | the decoders: strict input, and a round trip that changes nothing |
 | `pack_parts` | the header, the footer and the trailer of a pack |
 | `pack_with_table` | a pack with a body, a seal and an object table that the fuzzer makes (the checks encrypt it with the keys of the test vector A.8, so the fuzzer gets past the tag) |
 | `pack_with_object` | a packed object with a DEFLATE stream that the fuzzer makes (the path of ADR 0016) |

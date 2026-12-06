@@ -1,4 +1,4 @@
-//! Opening a vault: choosing the vault config (format.md 7.2.6).
+//! Opening a vault: choosing the store config (format.md 7.2.6).
 
 use crate::layout::{CONFIG_A, CONFIG_B};
 use crate::pack::{ObjectReadError, Pack, PackOpenError};
@@ -7,13 +7,13 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 use nilperit_format::{
-    CipherSuite, Keyring, ObjectError, ObjectId, PackName, VaultConfig, plain_check_value,
+    CipherSuite, Keyring, ObjectError, ObjectId, PackName, StoreConfig, plain_check_value,
     split_config_file,
 };
 
 /// A vault could not be opened.
 #[derive(Debug)]
-pub enum VaultError {
+pub enum StoreError {
     /// The target failed.
     Target(TargetError),
     /// No config file is valid: both are missing, damaged, or not authentic.
@@ -30,41 +30,41 @@ pub enum VaultError {
     UnknownAlgorithm,
 }
 
-impl fmt::Display for VaultError {
+impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Target(e) => e.fmt(f),
-            Self::NoValidConfig => f.write_str("no valid vault config"),
-            Self::ChangedConfig => f.write_str("the vault config was changed"),
+            Self::NoValidConfig => f.write_str("no valid store config"),
+            Self::ChangedConfig => f.write_str("the store config was changed"),
             Self::NewerFormat(v) => write!(f, "the vault uses format version {v}, which is newer"),
             Self::UnknownAlgorithm => f.write_str("the vault uses an unknown algorithm"),
         }
     }
 }
 
-impl core::error::Error for VaultError {}
+impl core::error::Error for StoreError {}
 
-impl From<TargetError> for VaultError {
+impl From<TargetError> for StoreError {
     fn from(e: TargetError) -> Self {
         Self::Target(e)
     }
 }
 
-/// An open vault: a target, its vault config, and the keys to read it.
-pub struct Vault<T> {
+/// An open vault: a target, its store config, and the keys to read it.
+pub struct Store<T> {
     target: T,
-    config: VaultConfig,
+    config: StoreConfig,
     keys: Box<dyn Keyring>,
 }
 
-impl<T: Target> Vault<T> {
+impl<T: Target> Store<T> {
     /// Opens a store with the given keys. A vault uses keys without the read key: it opens the
     /// store and reads every W object, and it cannot read an R object.
     ///
     /// It chooses the store config as format.md 7.2.6 says. In a sealed store it checks that
     /// the public part of the read key in the config is the one of `keys`. The reader does not
     /// link the crypto crate: `keys` is a [`Keyring`], which `nilperit-crypto` implements.
-    pub async fn open(target: T, keys: impl Keyring + 'static) -> Result<Self, VaultError> {
+    pub async fn open(target: T, keys: impl Keyring + 'static) -> Result<Self, StoreError> {
         let config = choose_config(&target, &keys).await?;
         // A store with `none` has no read public key. A sealed store must have the one of the
         // keys (the config decode checks that the field fits the cipher suite).
@@ -75,7 +75,7 @@ impl<T: Target> Vault<T> {
                 .as_deref()
                 .is_some_and(|key| keys.is_read_public_key(key))
         {
-            return Err(VaultError::ChangedConfig);
+            return Err(StoreError::ChangedConfig);
         }
         Ok(Self {
             target,
@@ -86,7 +86,7 @@ impl<T: Target> Vault<T> {
 
     /// Opens a journal (the cipher suite `none`): a store with no key. A sealed store is refused,
     /// because nothing can check its MAC.
-    pub async fn open_journal(target: T) -> Result<Self, VaultError> {
+    pub async fn open_journal(target: T) -> Result<Self, StoreError> {
         Self::open(target, crate::NoKeys).await
     }
 
@@ -115,8 +115,8 @@ impl<T: Target> Vault<T> {
         &self.target
     }
 
-    /// The vault config that the reader uses.
-    pub fn config(&self) -> &VaultConfig {
+    /// The store config that the reader uses.
+    pub fn config(&self) -> &StoreConfig {
         &self.config
     }
 }
@@ -125,8 +125,8 @@ impl<T: Target> Vault<T> {
 async fn choose_config<T: Target>(
     target: &T,
     keys: &dyn Keyring,
-) -> Result<VaultConfig, VaultError> {
-    let mut valid: Vec<(VaultConfig, Vec<u8>)> = Vec::new();
+) -> Result<StoreConfig, StoreError> {
+    let mut valid: Vec<(StoreConfig, Vec<u8>)> = Vec::new();
     for path in [CONFIG_A, CONFIG_B] {
         let file = match target.read(path).await {
             Ok(file) => file,
@@ -137,7 +137,7 @@ async fn choose_config<T: Target>(
             valid.push(entry);
         }
     }
-    let mut best: Option<(VaultConfig, Vec<u8>)> = None;
+    let mut best: Option<(StoreConfig, Vec<u8>)> = None;
     for (config, bytes) in valid {
         best = match best {
             None => Some((config, bytes)),
@@ -145,7 +145,7 @@ async fn choose_config<T: Target>(
                 if config.sequence > best_config.sequence {
                     Some((config, bytes))
                 } else if config.sequence == best_config.sequence && bytes != best_bytes {
-                    return Err(VaultError::ChangedConfig);
+                    return Err(StoreError::ChangedConfig);
                 } else {
                     Some((best_config, best_bytes))
                 }
@@ -153,7 +153,7 @@ async fn choose_config<T: Target>(
         };
     }
     best.map(|(config, _)| config)
-        .ok_or(VaultError::NoValidConfig)
+        .ok_or(StoreError::NoValidConfig)
 }
 
 /// Checks one config file. A file that is too large, whose MAC or check value is not correct,
@@ -168,20 +168,20 @@ async fn choose_config<T: Target>(
 fn check_config_file(
     file: &[u8],
     keys: &dyn Keyring,
-) -> Result<Option<(VaultConfig, Vec<u8>)>, VaultError> {
+) -> Result<Option<(StoreConfig, Vec<u8>)>, StoreError> {
     let Ok((map, value)) = split_config_file(file) else {
         return Ok(None);
     };
     let mac_ok = || keys.verify_config(map, &value);
     let check_ok = || plain_check_value(map) == value;
-    let stop_when_authentic = |error: VaultError| {
+    let stop_when_authentic = |error: StoreError| {
         if mac_ok() || check_ok() {
             Err(error)
         } else {
             Ok(None)
         }
     };
-    match VaultConfig::decode(map) {
+    match StoreConfig::decode(map) {
         Ok(config) => {
             let authentic = match config.essentials.cipher_suite {
                 CipherSuite::Sealed => mac_ok(),
@@ -189,8 +189,8 @@ fn check_config_file(
             };
             Ok(authentic.then(|| (config, file.to_vec())))
         }
-        Err(ObjectError::NewerFormat(v)) => stop_when_authentic(VaultError::NewerFormat(v)),
-        Err(ObjectError::UnknownAlgorithm) => stop_when_authentic(VaultError::UnknownAlgorithm),
+        Err(ObjectError::NewerFormat(v)) => stop_when_authentic(StoreError::NewerFormat(v)),
+        Err(ObjectError::UnknownAlgorithm) => stop_when_authentic(StoreError::UnknownAlgorithm),
         Err(_) => Ok(None),
     }
 }
@@ -210,7 +210,7 @@ mod tests {
         RootSeed::from_bytes(SEED)
     }
 
-    fn file(config: &VaultConfig) -> Vec<u8> {
+    fn file(config: &StoreConfig) -> Vec<u8> {
         file_with_key(config, &seed())
     }
 
@@ -225,8 +225,8 @@ mod tests {
         target
     }
 
-    fn open(target: MemoryTarget) -> Result<Vault<MemoryTarget>, VaultError> {
-        block_on(Vault::open(
+    fn open(target: MemoryTarget) -> Result<Store<MemoryTarget>, StoreError> {
+        block_on(Store::open(
             target,
             nilperit_crypto::Keys::from_seed(&seed()),
         ))
@@ -300,13 +300,13 @@ mod tests {
     fn stops_when_no_copy_is_valid() {
         assert!(matches!(
             open(target(None, None)),
-            Err(VaultError::NoValidConfig)
+            Err(StoreError::NoValidConfig)
         ));
         let mut bad = file(&config(&seed(), 1, 1));
         bad[0] ^= 0xff;
         assert!(matches!(
             open(target(Some(bad), None)),
-            Err(VaultError::NoValidConfig)
+            Err(StoreError::NoValidConfig)
         ));
     }
 
@@ -316,7 +316,7 @@ mod tests {
         let b = file(&config(&seed(), 3, 2));
         assert!(matches!(
             open(target(Some(a), Some(b))),
-            Err(VaultError::ChangedConfig)
+            Err(StoreError::ChangedConfig)
         ));
     }
 
@@ -327,7 +327,7 @@ mod tests {
         let changed = file(&config(&other, 1, 1));
         assert!(matches!(
             open(target(Some(changed.clone()), Some(changed))),
-            Err(VaultError::ChangedConfig)
+            Err(StoreError::ChangedConfig)
         ));
     }
 
@@ -341,7 +341,7 @@ mod tests {
         let old = self::file(&config(&seed(), 1, 1));
         assert!(matches!(
             open(target(Some(old), Some(file))),
-            Err(VaultError::NewerFormat(1))
+            Err(StoreError::NewerFormat(1))
         ));
     }
 
@@ -351,7 +351,7 @@ mod tests {
         unknown.essentials.hash = "sha-256".to_string();
         assert!(matches!(
             open(target(Some(file(&unknown)), None)),
-            Err(VaultError::UnknownAlgorithm)
+            Err(StoreError::UnknownAlgorithm)
         ));
     }
 
@@ -375,7 +375,7 @@ mod tests {
         // The config does not belong to a seed: another seed opens it as well.
         let other = RootSeed::from_bytes([8; 32]);
         assert!(
-            block_on(Vault::open(
+            block_on(Store::open(
                 target(Some(plain_file(1, 1)), None),
                 Keys::from_seed(&other)
             ))
@@ -398,7 +398,7 @@ mod tests {
         // Two valid copies with the same sequence that differ are an error, as in a vault.
         assert!(matches!(
             open(target(Some(plain_file(3, 1)), Some(plain_file(3, 2)))),
-            Err(VaultError::ChangedConfig)
+            Err(StoreError::ChangedConfig)
         ));
     }
 
@@ -409,13 +409,13 @@ mod tests {
         let plain_with_mac = file_with_key(&plain_config(1, 1), &seed());
         assert!(matches!(
             open(target(Some(plain_with_mac), None)),
-            Err(VaultError::NoValidConfig)
+            Err(StoreError::NoValidConfig)
         ));
         let sealed = config(&seed(), 1, 1);
         let sealed_with_check = plain_config_file(&sealed);
         assert!(matches!(
             open(target(Some(sealed_with_check), None)),
-            Err(VaultError::NoValidConfig)
+            Err(StoreError::NoValidConfig)
         ));
     }
 
@@ -426,7 +426,7 @@ mod tests {
         let good = plain_config_file(&newer);
         assert!(matches!(
             open(target(Some(plain_file(1, 1)), Some(good.clone()))),
-            Err(VaultError::NewerFormat(1))
+            Err(StoreError::NewerFormat(1))
         ));
         let mut bad = good;
         let last = bad.len() - 1;
@@ -456,11 +456,11 @@ mod tests {
             }
         }
         assert!(matches!(
-            block_on(Vault::open(
+            block_on(Store::open(
                 Failing,
                 nilperit_crypto::Keys::from_seed(&seed())
             )),
-            Err(VaultError::Target(TargetError::Other(_)))
+            Err(StoreError::Target(TargetError::Other(_)))
         ));
     }
 
@@ -472,7 +472,7 @@ mod tests {
     fn a_node_opens_the_vault_without_the_read_key() {
         let file = file(&config(&seed(), 1, 1));
         let target = target(Some(file.clone()), Some(file));
-        let vault = block_on(Vault::open(target, node_keys(&seed()))).unwrap();
+        let vault = block_on(Store::open(target, node_keys(&seed()))).unwrap();
         assert_eq!(vault.config().sequence, 1);
     }
 
@@ -483,8 +483,8 @@ mod tests {
         let file = file(&config(&other, 1, 1));
         let target = target(Some(file.clone()), Some(file));
         assert!(matches!(
-            block_on(Vault::open(target, node_keys(&seed()))),
-            Err(VaultError::ChangedConfig)
+            block_on(Store::open(target, node_keys(&seed()))),
+            Err(StoreError::ChangedConfig)
         ));
     }
 

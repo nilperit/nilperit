@@ -5,10 +5,10 @@
 //! and tests control it.
 
 use crate::target::WriteTarget;
-use nilperit_crypto::CryptoRng;
 use nilperit_format::{HolderId, LockFile, ObjectError};
 use nilperit_reader::TargetError;
 use nilperit_reader::layout::LOCK_PATH;
+use rand_core::CryptoRng;
 use std::fmt;
 
 /// The lock could not be taken, or it was lost.
@@ -173,9 +173,9 @@ mod tests {
     use super::*;
     use crate::test_util::{TestRng, block_on};
     use nilperit_reader::{MemoryTarget, Target};
+    use rand_core::TryRng;
     use std::cell::Cell;
     use std::ops::Range;
-    use x_wing::kem::common::rand_core::TryRng;
 
     const NOW: i64 = 1_700_000_000_000;
     const STALE: i64 = 60_000;

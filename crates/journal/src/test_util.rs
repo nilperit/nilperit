@@ -1,10 +1,10 @@
 //! Test helpers. The library has no async runtime, so tests drive futures by hand.
 
+use rand_core::{TryCryptoRng, TryRng};
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
-use x_wing::kem::common::rand_core::{TryCryptoRng, TryRng};
 
 /// Runs a future that never waits for anything (the in-memory target).
 pub fn block_on<F: Future>(future: F) -> F::Output {
@@ -31,10 +31,6 @@ impl TestRng {
             script: Vec::new(),
             state: seed,
         }
-    }
-
-    pub fn scripted(script: Vec<u8>) -> Self {
-        Self { script, state: 1 }
     }
 
     pub fn step(&mut self) -> u64 {
@@ -67,13 +63,6 @@ impl TryRng for TestRng {
 }
 
 impl TryCryptoRng for TestRng {}
-
-pub fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-        .collect()
-}
 
 use crate::target::WriteTarget;
 use nilperit_reader::{MemoryTarget, Target, TargetError};
@@ -138,9 +127,8 @@ impl WriteTarget for Flaky<'_> {
 }
 
 use crate::connector::{Changes, Connector, ConnectorError, SourceItem};
-use nilperit_crypto::RootSeed;
 use nilperit_format::SourceId;
-use nilperit_reader::Vault;
+use nilperit_reader::Store;
 use std::io::{self, Cursor};
 
 /// A source that is a list in memory.
@@ -210,7 +198,7 @@ impl Connector for ListConnector {
     }
 }
 
-/// What an owner reads from a vault for one source.
+/// What a reader reads from a journal for one source.
 #[derive(Debug, PartialEq, Eq)]
 pub struct State {
     /// The sequence number of the head of the journal.
@@ -223,8 +211,8 @@ pub struct State {
 
 /// Reads a source the way a restore does. `None` when the source has no snapshot
 /// header.
-pub fn read_state(target: &MemoryTarget, seed: &RootSeed, source: &SourceId) -> Option<State> {
-    let vault = block_on(Vault::open(target, nilperit_crypto::Keys::from_seed(seed))).unwrap();
+pub fn read_state(target: &MemoryTarget, source: &SourceId) -> Option<State> {
+    let vault = block_on(Store::open_journal(target)).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert!(index.skipped().is_empty());
     let snapshots = block_on(vault.read_snapshots()).unwrap();

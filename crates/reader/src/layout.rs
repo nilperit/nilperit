@@ -5,9 +5,9 @@ use alloc::string::String;
 use core::fmt::Write;
 use nilperit_format::{PackName, SnapshotId};
 
-/// The first copy of the vault config.
+/// The first copy of the store config.
 pub const CONFIG_A: &str = "config-a";
-/// The second copy of the vault config.
+/// The second copy of the store config.
 pub const CONFIG_B: &str = "config-b";
 /// The directory of the packs.
 pub const PACKS_DIR: &str = "packs";

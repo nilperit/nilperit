@@ -81,7 +81,7 @@ impl Fixed {
         Ok(Self { size })
     }
 
-    /// The chunker of a chunking profile of the vault config (format.md 5.2.4.1):
+    /// The chunker of a chunking profile of the store config (format.md 5.2.4.1):
     /// the algorithm `fixed`, the minimum and average size 0, and a maximum size
     /// above 0.
     pub fn from_profile(profile: &ChunkingProfile) -> Result<Self, ChunkerError> {

@@ -77,7 +77,7 @@ impl fmt::Debug for ReadKey {
     }
 }
 
-/// The public part of the read key. It is in the vault config.
+/// The public part of the read key. It is in the store config.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadPublicKey(x_wing::EncapsulationKey);
 

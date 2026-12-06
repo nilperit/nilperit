@@ -68,7 +68,7 @@ secret_key!(
 );
 
 secret_key!(
-    /// A key for the BLAKE3 MAC of the vault config.
+    /// A key for the BLAKE3 MAC of the store config.
     MacKey
 );
 
@@ -197,7 +197,7 @@ impl WriterKey {
         AeadKey(self.derive(CTX_INDEX_SEGMENT))
     }
 
-    /// The MAC key of the vault config (format.md 3.3.8).
+    /// The MAC key of the store config (format.md 3.3.8).
     pub fn config_mac_key(&self) -> MacKey {
         MacKey(self.derive(CTX_CONFIG_MAC))
     }

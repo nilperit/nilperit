@@ -79,7 +79,7 @@ pub struct ContentObject {
     pub size: u64,
     /// The keyed hash of the full plaintext.
     pub content_hash: ContentHash,
-    /// The ID of the chunking profile in the vault config.
+    /// The ID of the chunking profile in the store config.
     pub chunking_profile: u32,
 }
 

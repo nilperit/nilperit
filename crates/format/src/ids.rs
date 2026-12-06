@@ -5,7 +5,7 @@ use core::fmt;
 
 /// Size of every hash in the format, in bytes.
 pub const HASH_LEN: usize = 32;
-/// Size of a source ID, a snapshot ID, and a vault ID, in bytes.
+/// Size of a source ID, a snapshot ID, and a store ID, in bytes.
 pub const SHORT_ID_LEN: usize = 16;
 
 macro_rules! hash_type {
@@ -93,8 +93,8 @@ hash_type!(
 );
 
 hash_type!(
-    /// The ID of a vault: 16 random bytes in the vault config (format.md 7.2.2).
-    VaultId,
+    /// The ID of a vault: 16 random bytes in the store config (format.md 7.2.2).
+    StoreId,
     SHORT_ID_LEN
 );
 

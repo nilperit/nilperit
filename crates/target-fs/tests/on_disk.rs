@@ -1,14 +1,13 @@
 //! The whole stack on a real folder: make a vault, sync a source into it twice, and
 //! read everything back with the reader. Nothing here is in memory except the source.
 
-use nilperit_crypto::RootSeed;
-use nilperit_reader::layout::LOCK_PATH;
-use nilperit_reader::{Target, Vault};
-use nilperit_target_fs::FsTarget;
-use nilperit_writer::{
-    Changes, Connector, ConnectorError, Credential, SourceItem, SyncOptions, WriterLock,
-    create_vault, source_id, sync,
+use nilperit_journal::{
+    Changes, Connector, ConnectorError, SourceItem, SyncOptions, WriterLock, create_journal,
+    source_id, sync,
 };
+use nilperit_reader::layout::LOCK_PATH;
+use nilperit_reader::{Store, Target};
+use nilperit_target_fs::FsTarget;
 use std::convert::Infallible;
 use std::fs;
 use std::future::Future;
@@ -121,16 +120,8 @@ fn bytes(seed: u8, length: usize) -> Vec<u8> {
 }
 
 /// Reads every item of the source, as a restore does.
-fn read_all(
-    target: &FsTarget,
-    seed: &RootSeed,
-    source: &nilperit_format::SourceId,
-) -> Vec<(String, Vec<u8>)> {
-    let vault = block_on(Vault::open(
-        target.clone(),
-        nilperit_crypto::Keys::from_seed(seed),
-    ))
-    .unwrap();
+fn read_all(target: &FsTarget, source: &nilperit_format::SourceId) -> Vec<(String, Vec<u8>)> {
+    let vault = block_on(Store::open_journal(target.clone())).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert!(index.skipped().is_empty());
     let snapshots = block_on(vault.read_snapshots()).unwrap();
@@ -154,11 +145,9 @@ fn read_all(
 fn a_source_goes_into_a_vault_on_disk_and_comes_back() {
     let dir = TempDir::new("on-disk");
     let target = FsTarget::new(dir.0.join("vault"));
-    let seed = RootSeed::from_bytes([7; 32]);
     let mut rng = TestRng(1);
 
-    block_on(create_vault(&target, &seed, &mut rng)).unwrap();
-    let credential = Credential::from_seed(&seed);
+    block_on(create_journal(&target, &mut rng)).unwrap();
     let source = source_id("test").unwrap();
 
     let big = bytes(1, 700_000);
@@ -166,7 +155,6 @@ fn a_source_goes_into_a_vault_on_disk_and_comes_back() {
         let lock = block_on(WriterLock::acquire(&target, NOW, STALE, rng)).unwrap();
         let report = block_on(sync(
             &lock,
-            Some(&credential),
             source,
             &mut Files(files),
             &SyncOptions::default(),
@@ -188,7 +176,7 @@ fn a_source_goes_into_a_vault_on_disk_and_comes_back() {
     );
     assert_eq!((first.commits, first.items_new), (1, 3));
     assert_eq!(
-        read_all(&target, &seed, &source),
+        read_all(&target, &source),
         [
             ("docs/big.bin".to_string(), big.clone()),
             ("docs/small.txt".to_string(), b"hello".to_vec()),
@@ -222,7 +210,7 @@ fn a_source_goes_into_a_vault_on_disk_and_comes_back() {
     );
     assert!(second.chunks_existing >= 2, "{second:?}");
     assert_eq!(
-        read_all(&target, &seed, &source),
+        read_all(&target, &source),
         [
             ("docs/big.bin".to_string(), changed),
             ("empty".to_string(), Vec::new()),
@@ -234,10 +222,8 @@ fn a_source_goes_into_a_vault_on_disk_and_comes_back() {
 fn files_that_are_not_part_of_the_vault_do_not_disturb_it() {
     let dir = TempDir::new("junk");
     let target = FsTarget::new(dir.0.join("vault"));
-    let seed = RootSeed::from_bytes([7; 32]);
     let mut rng = TestRng(2);
-    block_on(create_vault(&target, &seed, &mut rng)).unwrap();
-    let credential = Credential::from_seed(&seed);
+    block_on(create_journal(&target, &mut rng)).unwrap();
     let source = source_id("test").unwrap();
 
     // A temporary file that a crash left, and a file of another program.
@@ -250,7 +236,6 @@ fn files_that_are_not_part_of_the_vault_do_not_disturb_it() {
     let lock = block_on(WriterLock::acquire(&target, NOW, STALE, &mut rng)).unwrap();
     let report = block_on(sync(
         &lock,
-        Some(&credential),
         source,
         &mut Files(vec![("a".into(), b"data".to_vec())]),
         &SyncOptions::default(),
@@ -261,7 +246,7 @@ fn files_that_are_not_part_of_the_vault_do_not_disturb_it() {
     block_on(lock.release()).unwrap();
     assert_eq!(report.items_new, 1);
     assert_eq!(
-        read_all(&target, &seed, &source),
+        read_all(&target, &source),
         [("a".to_string(), b"data".to_vec())]
     );
 }
@@ -270,10 +255,8 @@ fn files_that_are_not_part_of_the_vault_do_not_disturb_it() {
 fn a_damaged_pack_on_disk_is_skipped_and_the_rest_stays_readable() {
     let dir = TempDir::new("damage");
     let target = FsTarget::new(dir.0.join("vault"));
-    let seed = RootSeed::from_bytes([7; 32]);
     let mut rng = TestRng(3);
-    block_on(create_vault(&target, &seed, &mut rng)).unwrap();
-    let credential = Credential::from_seed(&seed);
+    block_on(create_journal(&target, &mut rng)).unwrap();
     let source = source_id("test").unwrap();
     let options = SyncOptions {
         commit_size: 1,
@@ -284,7 +267,6 @@ fn a_damaged_pack_on_disk_is_skipped_and_the_rest_stays_readable() {
     let lock = block_on(WriterLock::acquire(&target, NOW, STALE, &mut rng)).unwrap();
     block_on(sync(
         &lock,
-        Some(&credential),
         source,
         &mut Files(vec![
             ("a".into(), bytes(1, 1000)),
@@ -306,11 +288,7 @@ fn a_damaged_pack_on_disk_is_skipped_and_the_rest_stays_readable() {
     content[last] ^= 1;
     fs::write(&victim, content).unwrap();
 
-    let vault = block_on(Vault::open(
-        target.clone(),
-        nilperit_crypto::Keys::from_seed(&seed),
-    ))
-    .unwrap();
+    let vault = block_on(Store::open_journal(target.clone())).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert_eq!(index.skipped().len(), 1);
     assert_eq!(index.packs().count(), packs.len() - 1);
