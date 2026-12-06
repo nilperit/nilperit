@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-21
 
+> **Terminology by ADR 0020.** "Vault" in this ADR means any store. Parity data applies to sealed packs and to packs with `none`. The sharder (0020) adds erasure coding across remote vaults, and its relation to the parity data of a pack is open.
+
 ## Context
 
 Storage decays. A USB stick in a drawer for two years can lose bits. A local disk usually fails as a whole. Whatever happens, losing a piece of storage must never invalidate everything: we may miss some data, but the rest must stay recoverable.

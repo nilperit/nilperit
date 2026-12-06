@@ -1,7 +1,9 @@
 # 0014. Workspace layout and a reader-only binary
 
-- Status: Accepted (may adapt as the code grows)
+- Status: Accepted (amended by 0020)
 - Date: 2026-11-21
+
+> **Amended by ADR 0020.** The crates follow the tools now: writer becomes journal, connectors become collectors, and new vault and exporter crates come. The new direction is format, then reader, then journal, then collectors, vault and exporter. The crypto crate is used only by the vault, the exporter and the recovery tool. See `docs/roadmap.md` for the steps. This ADR will be rewritten in the step that renames the crates.
 
 ## Context
 

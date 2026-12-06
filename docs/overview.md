@@ -2,6 +2,8 @@
 
 > **Not normative.** This is an informal explainer for humans. The rules are in [format.md](format.md). If the two disagree, format.md is right and this document has a bug. Keep this document in sync when the format changes.
 
+> **Being rewritten.** NilPerit is moving to a toolbox with encryption per target (ADR 0020, ADR 0021). This page still describes the earlier design: one encrypted vault, keyed IDs, a dedup key and a node credential. A follow-up pull request rewrites it. Where this page and the [glossary](glossary.md) disagree, the glossary shows the new direction.
+
 This page explains what NilPerit stores, where it stores it, and how history builds up over time. It uses the terms from the [glossary](glossary.md).
 
 ## The two questions to ask about any object

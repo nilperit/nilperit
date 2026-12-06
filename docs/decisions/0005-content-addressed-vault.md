@@ -1,7 +1,9 @@
 # 0005. Content-addressed vault with chunking profiles
 
-- Status: Accepted
+- Status: Accepted (amended by 0021, 0020)
 - Date: 2026-11-21
+
+> **Amended by ADR 0021, 0020.** Chunk IDs are plain BLAKE3 hashes of the plaintext, not keyed hashes, so "keyed" below no longer applies. "The vault" below means any store: the journal does the chunking. The secret table for a later content-defined chunker (see `docs/pre-v1.md`) needs a new look: the journal is plain, so a secret there protects nothing.
 
 ## Context
 

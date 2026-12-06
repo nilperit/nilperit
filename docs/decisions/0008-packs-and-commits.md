@@ -1,7 +1,9 @@
 # 0008. Packs, commit order and not trusting the file system
 
-- Status: Accepted
+- Status: Accepted (amended by 0020, 0021)
 - Date: 2026-11-21
+
+> **Amended by ADR 0020, 0021.** Packs name a *cipher suite* in their header. The key class (R or W), the pack key and the encrypted object table exist only in *sealed packs*. A pack with `none` stores objects as they are. "One writer per vault" is now one writing process per store. "Node" means a tool. Retention and sweep across a journal and a vault are open (`docs/pre-v1.md`).
 
 ## Context
 

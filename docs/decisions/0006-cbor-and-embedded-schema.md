@@ -1,7 +1,9 @@
 # 0006. Deterministic CBOR with an embedded schema
 
-- Status: Accepted
+- Status: Accepted (amended by 0021)
 - Date: 2026-11-21
+
+> **Amended by ADR 0021.** Object IDs are plain BLAKE3 hashes of the stored bytes, with the object type in front and domain separation (0015, 0021). Everything else stands. "Each vault carries" now means each store.
 
 ## Context
 
