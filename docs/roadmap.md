@@ -1,60 +1,111 @@
 # Roadmap
 
-> **Not normative.** This is a working plan and it changes. The rules are in [format.md](format.md). What must be settled before the format is frozen is in [pre-v1.md](pre-v1.md).
+> **Not normative.** This is a working plan and it changes. The rules are in [format.md](format.md). What must be settled before the format is frozen is in [pre-v1.md](pre-v1.md). The reasons for the design are in [ADR 0020](decisions/0020-nilperit-is-a-toolbox.md) (the toolbox) and [ADR 0021](decisions/0021-encryption-per-target.md) (encryption per target).
 
 ## Where we are
 
-Pre-alpha. The format is specified far enough to build a first working system. The format crate and the crypto crate are done: the strict CBOR check, the envelope, all object types that the first system needs (content object, item record, delta entry, snapshot header, object table), the pack structure, the vault config, key derivation from the recovery phrase, authenticated encryption, and the seal. Every part has test vectors in [format.md](format.md) appendix A.
+Pre-alpha. NilPerit is in the middle of a pivot: from one encrypted node to a toolbox of separate tools, with encryption that follows trust and not location.
 
-The reader crate is done: it opens a vault and its packs, replays the journal and reads the content of an item, behind a storage trait. A node can open a vault without the read key. The writer crate has the fixed-size chunker, the pack builder, the commit, the writer lock, the creation of a vault, the connector trait and the sync engine. All of it is tested against a vault in memory, and the reader reads back what the writer wrote. The file-system target (`nilperit-target-fs`) does the same on a folder, and a test runs the whole stack on disk. The folder connector (`nilperit-connector-fs`) reads a folder, and a test takes a folder into a vault on disk and back. `nilperit init` makes a vault, shows its recovery phrase once and saves the credential of the machine, `nilperit sync` backs up a folder into it, `nilperit ls` lists the sources and the items, and `nilperit restore` writes the files back. The first working system is complete: a folder goes into a vault, and comes back out.
+- **The earlier design is tagged `v0-encrypted-poc`.** It is the last state before the pivot. Every pack is sealed to the read key, chunk and object IDs are keyed hashes, and the node holds a dedup key and a writer key. It works: `nilperit init`, `sync`, `ls` and `restore` take a folder into a vault on disk and back out. It is kept for reference.
+- **The documents describe the new design.** The glossary, ADR 0020 and 0021, `format.md` (with new test vectors), `overview.md` and `pre-v1.md` are done. The vectors of Appendix A are files in `crates/fuzz/vectors/`, and the test `format_vectors` keeps them the same as the document.
+- **The code still follows the earlier design.** The crates are `nilperit-format`, `nilperit-crypto`, `nilperit-reader`, `nilperit-writer`, `nilperit-target-fs`, `nilperit-connector-fs`, `nilperit-cli` and `nilperit-fuzz`. The reader links `nilperit-crypto`, and the writer needs a node credential. Until the code plan below is done, the vectors of A.2 to A.6, A.8 to A.10 and A.12 to A.14 are **pending** for the code: the files are checked against the document, and the code does not read them yet.
+- **There are no real vaults, only test vaults.** The format is draft version 0 and breaks freely: no migration and no compatibility code.
 
-## The first working system
+## The code plan: from the node to the toolbox
 
-The goal is four commands: `nilperit init`, `nilperit sync <folder>`, `nilperit ls`, and `nilperit restore`. A local folder goes into a vault and comes back out.
+A planned demolition, in small pull requests, with the tests green at every step. When something clearly does not fit the new model, delete it and do not bend it. Each step is its own pull request or a short series of them. After each step the four commands (`init`, `sync`, `ls`, `restore`) still work on a folder and a journal.
 
-The order of work. Each step is its own pull request:
+For each step: the **ADRs** that change (they get corrected in place until format version 1), the **format.md sections** that the code now follows, and the **vectors** (files in `crates/fuzz/vectors/`) that tests of the code start to read. Every step that decodes bytes also updates the checks and seeds in `crates/fuzz` and the targets in `fuzz/`, and an input that a fuzzer finds goes to `crates/fuzz/regressions/`.
 
-1. **The reader** (`nilperit-reader`):
-   - an async target trait that does not depend on a runtime, so the browser can use `fetch` later. The reader's trait only reads (length, range read, read all, list). The trait that writes and renames lives in the writer crate, so a reader cannot change a vault;
-   - opening a vault: the two config copies, the MAC, and the choice of the newest valid copy;
-   - opening a pack: the footer, the trailer, the header, the seal, and the object table;
-   - replaying the journal: snapshot headers, the head, and the delta entries;
-   - reading the content of an item: item record, content object, chunks, decompression, and the check of every ID.
-2. **The writer** (`nilperit-writer`): the chunker (fixed-size cutting only), the pack builder, the commit procedure (temporary file, sync, rename, in the order of format.md section 8), the writer lock, and the trait that connectors implement.
-3. **The local folder connector and the `nilperit` binary.** The file-system target lives in a small crate of its own, because the reader must stay free of runtimes and file-system code.
+### Step 1. The cipher suite in the pack header
 
-### What the first system leaves out on purpose
+`none` is the default and the first implementation. Sealing becomes one implementation behind the cipher suite.
 
-- Checkpoints, trees, archive trees, item maps, and index segments. They are caches or later optimizations. A reader can rebuild what it needs by scanning pack trailers and replaying delta entries.
-- Retention, condemn, and sweep. Nothing is ever deleted.
-- Parity data, replicas, scrub, and repair.
-- The browser reader and the reader-only recovery binary.
-- Restoring an older version. `restore` gives the newest state of a source. The older states are in the journal, and no command reads them yet.
-- Sources in the vault. A source (name, connector, priority) lives in the local configuration of the node for now. The vault will get it before format version 1 (see pre-v1.md).
-- Gmail and other cloud connectors. The local folder comes first.
+1. **The pack with `none`.** The pack header names the cipher suite and the hash (keys 3 and 4). A pack with `none` has no nonce, tag, pack key or key class, and its trailer is the object table and a check value. The format crate, the pack builder and the pack reader get both shapes. The sealed shape stays as it is.
+2. **The store config and the files outside packs.** The config gets the field `cipher suite` and the new key numbers, with a MAC (sealed) or a check value (`none`). Snapshot headers get the `store` map (field 9). A journal writes plain files with check values.
+3. **The suite behind a trait.** The trait lives in `nilperit-format` (it has no I/O): it opens and seals the bytes of a packed object, and the seal of a pack key. `nilperit-crypto` implements the sealed suite. `nilperit-reader` depends on the trait and on `none` only, so it no longer links `nilperit-crypto`. `nilperit-recover` and `nilperit-wasm` will give the sealed suite to the reader. Until the vault crate exists (step 4), `nilperit-cli` and the writer give the sealed suite where they still need it.
 
-### The command-line program
+- **ADRs:** 0008, 0016, 0017 and 0018 (cipher suite, the layout of both packs), 0014 (the reader no longer links the crypto crate).
+- **format.md:** 3.3.1 to 3.3.8, 5.9, 6.3, 6.7, 7.2 and 7.4.
+- **Vectors:** A.8 and A.12 need both this step and step 2 (their object IDs are plain), so they are adopted at the end of step 2. Here the tests build packs by hand and round-trip them, with the checks of the structure. A.9.4, A.9.5, A.10.4, A.10.5, A.13.1 to A.13.3 (the config and the snapshot header files) are adopted in this step.
 
-The plan for step 3:
+### Step 2. Plain BLAKE3 IDs
 
-- **Crates.** `nilperit-cli` (the binary `nilperit`), `nilperit-target-fs` (the file-system target), `nilperit-connector-fs` (the folder connector). The connector trait and the sync engine (scan, chunk, build packs, commit) go in `nilperit-writer`, and are tested there with an in-memory connector. Pull requests in this order: the sync engine, the file-system target, the folder connector, then the commands `init`, `sync`, `ls` and `restore`, one pull request each.
-- **One binary.** `nilperit` is also what `recovery/` ships, for now. Splitting it is a requirement before version 1 (pre-v1.md).
-- **No async runtime.** The file-system target never waits, so the program needs only a small `block_on`. The node daemon will need a real runtime later.
-- **Keys.** `sync` uses a node credential file (the dedup key, the writer key and the public part of the read key), written with mode 0600 and refused when others can read it. `init` writes it, and a later command exports one for another machine from the recovery phrase. The path comes from `--credential` or `NILPERIT_CREDENTIAL`. `ls` and `restore` need the read key: they ask for the recovery phrase with a no-echo prompt (`rpassword`), or read it from stdin or from `--phrase-file`. The phrase is never a command-line flag or an environment variable. `init` shows the phrase once and never writes it to disk.
-- **Connection secrets** of a source (later: OAuth tokens) stay in the local configuration of the node and never go into the vault (ADR 0004).
-- **Source identity.** A source ID is derived: a keyed hash of a source name, in a new hash domain `source-id`. The name is the canonical folder path, and `--name` overrides it, so that a moved folder can keep its journal. The command-line program then keeps no state. A small pull request before the sync engine adds the hash domain to format.md (3.2.5, 5.4.5.1) and to the crypto crate.
-- **Arguments.** `clap` with `default-features = false` and the features `std`, `help`, `usage`, `error-context` and `derive`. That adds 7 crates: `clap`, `clap_builder`, `clap_lex`, `anstyle`, and for `derive` also `clap_derive`, `heck` and a second major version of `syn` (`quote` and `proc-macro2` are shared). Without `derive` it would be 4. The default features (colors, suggestions) would add about 11, which we do not need. The same parser can stay in the lean recovery binary. Parsing lives in one module that returns a typed command.
-- **Commands.** `init <vault>`, `sync <folder> --vault <vault> [--name <name>] [--follow-symlinks]`, `ls --vault <vault>`, `restore --vault <vault> <destination>`.
-- **Output.** `sync` and `restore` print counts. `-v` adds the names of the items that could not be read. `ls` always shows names.
-- **Progress.** A command that takes time says what it does on the error output, so that the output stays the result. It names the step (opening the vault, reading the journal, listing the folder), and for the long steps it counts items and bytes, with a percentage and an estimate of the time that is left. On a terminal it is one line that is redrawn. When the error output is not a terminal, it is a new line every 30 seconds, so that the log of a scheduled run shows that the run is alive. A command that ends quickly shows nothing. The line has numbers and fixed words only, never a name. The sync engine reports through a callback (`sync_with_progress`) and knows nothing about terminals. A source can give the size of an item (`SourceItem::size`), so that the percentage follows the bytes.
-- **Exit codes.** 0 for success, 1 for an error, 2 for arguments that are not valid, and 3 for a run that finished but could not read some items, so that cron and scripts notice a partial run without treating it as a failure.
-- **`restore` is safe.** It never overwrites a file, and it rejects a native ID with `..`, an absolute path or an empty part, so that a damaged or hostile vault cannot write outside the destination.
+Drop the dedup key and the keyed IDs.
 
-## After the first working system
+- The four hash domains become BLAKE3 `derive_key` with the new context strings. Object IDs, chunk IDs, item keys, content hashes and source IDs use them. `nilperit-crypto` loses the dedup key and the domain keys. The writer no longer needs a dedup key.
+- Item keys stay a fixed-size hash of the source ID and the native ID (ADR 0021). Source IDs stay a hash of the name.
+- Pending in step 1: the packs of A.8 and A.12 are now adopted, and the old constants in the crypto and writer tests are replaced by the vector files.
 
-- A Gmail connector (OAuth, raw messages, the history ID as connector cursor).
-- Checkpoints, trees, and item maps, so that large vaults open fast.
-- The browser reader (WebAssembly) and the reader-only recovery binary.
-- Retention, condemn, and sweep.
+- **ADRs:** 0015 (rewrite in place), 0004 and 0018 (the dedup key goes), 0005 and 0006 (wording).
+- **format.md:** 3.2.3 to 3.2.10, 4.7 to 4.9, 5.1.2, 5.3, 5.4.5.1, 5.6.5.
+- **Vectors:** A.2 to A.6, A.8, A.10.1 to A.10.3, A.12.
+
+### Step 3. Move the keys out of the journal path
+
+- `nilperit init` makes a journal: a store config with `none`, no recovery phrase, no root seed, no credential. `sync` needs no key. `ls` and `restore` need no key and no prompt.
+- **Delete** the node credential file and its code (`credential` in the writer and in the command-line program, and `secret_file`). The handling of the recovery phrase (`phrase`, the prompt with `rpassword`) leaves the commands. It comes back in the vault, the exporter and `nilperit-recover`. `rpassword` leaves the dependencies until then (and the list of audits in `pre-v1.md`).
+- The writer lock and the other files stay as they are.
+
+- **ADRs:** 0004 and 0018 (the key hierarchy now serves the vault and the medium), 0011 (the reader that a journal carries needs no key).
+- **format.md:** 3.1, 3.2.4, 7.4.1.
+- **Vectors:** A.9.1 to A.9.3 stay in the crypto tests (the keys still derive from the root seed, for the vault). No new vector.
+
+### Step 4. Rename and split the crates to match the tools
+
+- `nilperit-writer` becomes `nilperit-journal`. `nilperit-connector-*` becomes `nilperit-collector-*`. A new `nilperit-vault` sits on top of `nilperit-crypto` and the journal's pack code, and owns the sealing writer and the vault config with the read public key. A later `nilperit-exporter` joins it. `nilperit-target-fs` keeps its name.
+- The new direction: `nilperit-format` ← `nilperit-reader` ← `nilperit-journal` ← collectors, vault and exporter. `nilperit-crypto` is used only by the vault, the exporter, `nilperit-recover` and `nilperit-wasm`. `nilperit-format`, `nilperit-crypto` and `nilperit-reader` still build for `wasm32-unknown-unknown`.
+- `scripts/check-layering.sh` gets the new names and two new rules: the journal and the collectors must not depend on `nilperit-crypto`, and the reader side must not depend on the journal or on anything above it.
+- Rewrite ADR 0014 and the layout in `AGENTS.md` for the final names.
+
+- **ADRs:** 0014 (rewrite), 0020.
+- **format.md:** none.
+- **Vectors:** none. This is a rename and a move.
+
+### Step 5. The item stream between the folder collector and the journal
+
+- Introduce the **item-stream trait**: a collector gives items (the bytes and the metadata of the source) to a journal, and the journal sends acknowledgements back. The first implementation runs in one process. It replaces the connector trait of the sync engine.
+- A collector moves its connector cursor only after the journal has committed (the acknowledgement). A test crashes the chain at each step and checks that nothing is lost and nothing is taken twice.
+- The wire format is not part of this step (`pre-v1.md`).
+
+- **ADRs:** 0020 (the stream and the acknowledgement), 0009 (a source and its collector).
+- **format.md:** none. The streams are not stored. 5.5.5.1 (the cursor) is the rule that the acknowledgement keeps.
+- **Vectors:** none.
+
+## After the code plan: version 1 work, in this order
+
+1. **The journal as a resident process, with a Docker image.** A scheduler, a configuration of the sources, the writer lock, and an image to run it on a server. This needs a real async runtime (the tools so far need only a small `block_on`).
+2. **The item stream between a separate collector and a journal.** Two processes on one machine first (a local socket), with the authentication of a collector. Registration and revocation need the design in `pre-v1.md`.
+3. **The Gmail collector.** OAuth tokens stay with the collector and never go into a store. It syncs to a *mirror* (one `.eml` file per message, the metadata in sidecar files or a manifest, atomic writes, a generation marker), and it streams items to the journal. The history ID is the connector cursor. A streaming-only mode serves very large sources.
+4. **The exporter and the medium (USB).** Key slots with Argon2id, a check of the strength of a password, a medium that carries the seed, and `restore` from a medium. The same sealed packs as a vault.
+5. **The vault (sealed).** First a local folder, then S3. The object stream from a journal to a vault, the vault seals on the way out, and it confirms to the journal that data is stored (the "vaulted" mark). Retention and sweep across a journal and a vault.
+6. **Network transport (`iroh`).** QUIC, encrypted and authenticated, for the item stream and the object stream. It replaces the local transports. Check the audit status of the crates first.
+7. **The sharder.** One complete vault as its basis, erasure coding k of n over partial remote vaults, kept in sync, with no key.
+8. **Recovery discovery.** The topology record in every vault, network identities that derive from the seed, a rendezvous key on the BitTorrent Mainline DHT (`pkarr`), physical media, and an optional hosted directory that is never the only path.
+9. **The GUI orchestrator and the tray (menu bar) app.** It configures and runs the tools, with presets such as "this PC", "home server" and "friend box". The tools stay usable from the command line without it.
+
+### Alongside, not in a fixed order
+
+- Checkpoints, trees, and item maps, so that large stores open fast.
+- Retention, condemn, and sweep (the first system never deletes anything).
+- The browser reader (WebAssembly) and the reader-only recovery binary, with the split that `pre-v1.md` requires.
 - Parity data, scrub, and repair from replicas.
+- Restoring an older version, and the sources in the store (`pre-v1.md`).
+- SLIP-39 shares of the root seed.
 - Everything in [pre-v1.md](pre-v1.md), before format version 1.
+
+## The first working system (done, earlier design)
+
+The goal was four commands: `nilperit init`, `nilperit sync <folder>`, `nilperit ls`, and `nilperit restore`. A local folder goes into a store and comes back out. It is done and tagged as `v0-encrypted-poc`. The parts that are still true for the journal are kept here as a reference for the command-line program.
+
+- **What it left out on purpose:** checkpoints, trees, item maps and index segments (they are caches); retention, condemn and sweep; parity data, replicas, scrub and repair; the browser reader and the reader-only binary; restoring an older version; sources in the store; Gmail and other cloud collectors.
+- **Crates.** `nilperit-cli` (the binary `nilperit`), `nilperit-target-fs` (the file-system target), `nilperit-connector-fs` (the folder connector, a collector from step 4 on). One binary: `nilperit` is also what `recovery/` ships, for now. The split is a requirement before version 1 (`pre-v1.md`).
+- **No async runtime.** The file-system target never waits, so the program needs only a small `block_on`. The resident journal (version 1 work, item 1) needs a real runtime.
+- **Connection secrets** of a source (later: OAuth tokens) stay with the collector and never go into a store (ADR 0004, ADR 0021).
+- **Source identity.** A source ID is a hash of a source name in the hash domain `source-id`. The name is the canonical folder path, and `--name` overrides it, so that a moved folder can keep its journal chain. The program keeps no state.
+- **Arguments.** `clap` with `default-features = false` and the features `std`, `help`, `usage`, `error-context` and `derive`. Parsing lives in one module that returns a typed command.
+- **Commands.** `init <store>`, `sync <folder> --vault <store> [--name <name>] [--follow-symlinks]`, `ls --vault <store>`, `restore --vault <store> <destination>`. The option names change in step 3.
+- **Output.** `sync` and `restore` print counts. `-v` adds the names of the items that could not be read. `ls` always shows names. A line of progress has numbers and fixed words only, never a name.
+- **Progress.** A command that takes time says what it does on the error output, so that the output stays the result. On a terminal it is one line that is redrawn. When the error output is not a terminal, it is a new line every 30 seconds. The sync engine reports through a callback and knows nothing about terminals.
+- **Exit codes.** 0 for success, 1 for an error, 2 for arguments that are not valid, and 3 for a run that finished but could not read some items.
+- **`restore` is safe.** It never overwrites a file, and it rejects a native ID with `..`, an absolute path or an empty part, so that a damaged or hostile store cannot write outside the destination.
