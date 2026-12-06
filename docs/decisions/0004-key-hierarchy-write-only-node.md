@@ -1,7 +1,9 @@
 # 0004. Key hierarchy and the write-only node
 
-- Status: Accepted
+- Status: Accepted (partly superseded by 0021, 0020)
 - Date: 2026-11-21
+
+> **Partly superseded by ADR 0021, 0020.** The dedup key and the node credential are gone: IDs are plain BLAKE3 (0021). The *write-only node* became the *write-only vault* (it holds the read public key and a writer key). A journal holds no key. Key classes R and W exist only in sealed packs. Still true: one root seed and recovery phrase, and no connection secrets in any store (now also not in a journal or on a medium). New: a medium can carry the seed wrapped in password key slots, and a vault never can.
 
 ## Context
 

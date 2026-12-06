@@ -2,6 +2,8 @@
 
 Status: **Draft**. This specification is not stable. It will change without notice until format version 1. Do not keep real data in a vault of a draft version.
 
+> **Being rewritten.** NilPerit is moving to a toolbox with encryption per target (ADR 0020, ADR 0021). This file still describes the earlier design: one encrypted vault, keyed IDs, a dedup key and a node credential. A follow-up pull request rewrites it. Where this file and the [glossary](glossary.md) disagree, the glossary shows the new direction.
+
 For an informal explanation with diagrams, see [overview.md](overview.md). That document is not normative.
 
 Each vault contains a copy of this file with the name `FORMAT.md`. With this file, the schema dictionary, and the recovery phrase, a person can read a vault without NilPerit.

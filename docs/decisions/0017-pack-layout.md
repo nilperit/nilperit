@@ -1,7 +1,9 @@
 # 0017. Pack layout
 
-- Status: Accepted
+- Status: Accepted (amended by 0021)
 - Date: 2026-11-22
+
+> **Amended by ADR 0021.** The header names the *cipher suite*. In a pack with `none` there are no nonces, no tags, no pack key and no encrypted object table, and the object table is plain. The layout below describes a sealed pack.
 
 ## Context
 

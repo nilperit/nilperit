@@ -4,7 +4,9 @@ Instructions for AI coding agents (and a quick orientation for humans) working o
 
 ## What this project is
 
-NilPerit is a personal backup system. It pulls data from cloud services and local sources into an encrypted, versioned, deduplicated vault that the user controls. Status: pre-alpha. The format is a draft and changes freely until format version 1.
+NilPerit is a personal backup system: a toolbox of separate tools that pull data from cloud services and local sources into versioned, deduplicated stores that the user controls (ADR 0020). The tools are the collector, the journal, the vault, the exporter, the sharder and the key tool. Encryption follows trust, not location (ADR 0021): a journal on the user's own machine is plain, a medium is protected by a password, and a vault, which may sit on a system that the user does not control, is sealed. Status: pre-alpha. The format is a draft (format version 0) and changes freely until format version 1, with no migration and no compatibility code.
+
+NilPerit is in the middle of a pivot from one encrypted node to this toolbox. `docs/roadmap.md` lists the steps. `docs/format.md`, `docs/overview.md` and the code are changed to match in separate pull requests. Until a step is done, they still describe the earlier design, and the glossary and the ADRs 0020 and 0021 win.
 
 ## Read these first
 
@@ -15,18 +17,19 @@ NilPerit is a personal backup system. It pulls data from cloud services and loca
 5. [`docs/pre-v1.md`](docs/pre-v1.md) — what must be decided or checked before format version 1. Add an item there when you park a decision or find a gap that you do not fix now.
 6. [`docs/roadmap.md`](docs/roadmap.md) — what we build next and in which order, and what the first working system leaves out.
 
-If the code and `format.md` disagree, stop and ask. Do not silently follow either one.
+If the code and `format.md` disagree, stop and ask. Do not silently follow either one. The exception is a difference that the roadmap lists as a step of the pivot that is not done yet.
 
 ## Non-negotiable principles
 
 - **Nothing is lost.** No code path may remove stored data except retention via condemn → sweep (ADR 0010).
 - **Truth vs cache.** Only chunks, content objects, item records, journal entries, checkpoint trees and archive trees are truth. Everything else must be rebuildable from them (ADR 0007).
-- **Stable object IDs.** An object ID is a keyed hash of the stored plaintext bytes. Never decode and re-encode a stored object to hash or copy it (format.md §4.7–4.9).
+- **Stable object IDs.** An object ID is a plain BLAKE3 hash of the stored bytes, with the object type in front and domain separation between kinds of hash. It uses no secret key (ADR 0021). Never decode and re-encode a stored object to hash or copy it (format.md §4.7–4.9).
 - **Damage stays local.** Never design a structure where one damaged file makes unrelated data unreadable.
-- **The write-only node.** Code that runs on a node must never require the private part of the read key (ADR 0004).
-- **No connection secrets in the vault.** OAuth tokens, API keys and passwords of a source stay on the node, and so does the node credential. Never write them to the vault in any key class (ADR 0004).
+- **The write-only vault.** A vault seals with the public part of the read key and cannot read back what it stored. Code that runs in a vault, a collector, a journal or a sharder must never require the private part of the read key (ADR 0004, ADR 0021). The sharder holds no key at all.
+- **Encryption follows trust.** A journal is never encrypted: it uses cipher suite `none` and runs only on machines that the user controls. A vault never has a password key slot. Only a medium has key slots (ADR 0021).
+- **No connection secrets in any store.** OAuth tokens, API keys and passwords of a source stay with the collector. Never write them to a journal, a vault or a medium (ADR 0004, ADR 0021). The writer key of a vault stays out of every vault as well.
 - **Deterministic encoding.** Objects that are hashed must always encode to the same bytes (ADR 0006).
-- **Readers read every older format version.** Never break reading of an existing format version (ADR 0011).
+- **Readers read every older format version.** From format version 1 on, never break reading of an existing format version (ADR 0011). Format version 0 is a draft and breaks freely, with no migration.
 
 ## Design preferences
 
@@ -40,24 +43,27 @@ These are the choices that the maintainers made again and again. Follow them whe
 
 ## Workspace layout
 
-Strict one-way dependencies (ADR 0014):
+Strict one-way dependencies (ADR 0014, to be updated by ADR 0020). This is the target. The crates are renamed in a later step of the code plan in `docs/roadmap.md`. Until then `nilperit-journal` is `nilperit-writer`, and `nilperit-collector-*` is `nilperit-connector-*`.
 
 ```
 nilperit-format, nilperit-crypto   (no I/O; must build for wasm32)
         ▼
 nilperit-reader ──────────► nilperit-wasm, nilperit-recover
-(I/O behind a trait; must build for wasm32)
+(I/O behind a trait; must build for wasm32)   (these two also use nilperit-crypto)
         ▼
-nilperit-writer
+nilperit-journal
         ▼
-nilperit-connector-*, nilperit-node
+nilperit-collector-*, nilperit-vault, nilperit-exporter
+        ▼
+nilperit-node, nilperit (the program)
 ```
 
-- `nilperit-fuzz` (the checks for the mutation tests and the fuzzers) is above the writer. Nothing that ships may depend on it.
+- `nilperit-crypto` is used only by the vault, the exporter and the reader-only side (`nilperit-recover`, `nilperit-wasm`). The journal path needs no key. This means that the reader must reach a cipher suite through a trait, with `none` built in. It must not link `nilperit-crypto` itself. This is a goal of the code plan, and it is not true of the code yet.
+- `nilperit-fuzz` (the checks for the mutation tests and the fuzzers) is above the journal (today the writer). Nothing that ships may depend on it.
 - Never add a dependency that points "upward" (for example reader → writer).
 - `nilperit-format`, `nilperit-crypto` and `nilperit-reader` must build for `wasm32-unknown-unknown`.
 - `nilperit-format`, `nilperit-crypto` and `nilperit-reader` must not depend on network clients, OAuth crates or a specific async runtime (such as tokio). Async traits are allowed in the reader, so the browser can use async `fetch` behind the storage trait.
-- `nilperit-wasm` and `nilperit-recover` depend on the reader side only, never on the writer.
+- `nilperit-wasm` and `nilperit-recover` depend on the reader side and on `nilperit-crypto`, never on the journal or any other writing crate.
 
 ## Code conventions
 

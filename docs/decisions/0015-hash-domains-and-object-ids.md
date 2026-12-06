@@ -1,7 +1,9 @@
 # 0015. Hash domains and object IDs
 
-- Status: Accepted
+- Status: Accepted (partly superseded by 0021)
 - Date: 2026-11-22
+
+> **Partly superseded by ADR 0021.** Hash domains stay, but they use no secret. There is no dedup key and no domain key. Object IDs, item keys, content hashes and source IDs are plain BLAKE3 with domain separation. The exact construction goes in `format.md`. The rule about the type in front of the stored bytes, and the raw chunk, stay. "A reader needs the dedup key" no longer applies.
 
 ## Context
 

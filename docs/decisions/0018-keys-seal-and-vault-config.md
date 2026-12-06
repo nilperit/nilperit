@@ -1,7 +1,9 @@
 # 0018. Keys, the seal and the vault config
 
-- Status: Accepted
+- Status: Accepted (partly superseded by 0021, 0020)
 - Date: 2026-11-22
+
+> **Partly superseded by ADR 0021, 0020.** The dedup key is gone, and so is the node credential. The *vault* derives the read key and the writer key from the root seed. The seal, BIP39 phrase and X-Wing choice stand for vaults. The *vault config* becomes the *store config*, and journals and media have one too. A medium adds password key slots (0021).
 
 ## Context
 

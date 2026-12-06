@@ -22,6 +22,16 @@ Remove an item when it is done. The history is in git.
 - **A lower memory limit for a reader with little memory** (format.md 6.7.6.3). The limit of an object is 1 GiB (6.7.6), so a reader needs about 2 GiB to read one object. That is too much for a browser. When the browser reader exists, give `Vault` an option for a lower limit, and decide what a person sees for an object that is above it (the native program now shows that the pack cannot be used). The limit of 1 GiB is a draft value: check it against real vaults before format version 1.
 - **Review every draft constant before it freezes.** The context strings (dated `2026-11-22`), the magic bytes and end magic of a pack, and the algorithm names. Section 3.2.7 of the format says that the context strings are fixed for a format version.
 
+## Open questions from the pivot (ADR 0020, ADR 0021)
+
+Found while writing the two ADRs. They are not decided. The follow-up pull request for `pre-v1.md` adds the rest of the pivot items (cipher suite `none`, key slots and Argon2 parameters, SLIP-39, the topology record, the stream wire formats, collector registration).
+
+- **Who sweeps a vault.** A vault has the writer key, so it can read the object table. The journal entries in a vault may be sealed to the read key, so the vault cannot find the live roots (ADR 0010). Options: the journal sends the live set or condemnation records on the object stream, or journal entries in a vault get key class W. Decide, and keep "nothing is lost" true.
+- **Key class in a vault.** Today journal entries, content objects and trees are class W so that a write-only node can read them back. A vault that can rebuild a journal needs them readable by the owner only. Decide which objects are R and which are W in a vault.
+- **The reader without `nilperit-crypto`.** The target layout lets only the vault, the exporter and the recovery side link `nilperit-crypto`. The reader opens sealed packs today. It needs a cipher-suite trait, with `none` built in.
+- **What a medium encrypts with.** A key slot wraps the root seed. Decide whether the data on a medium uses keys that derive from the seed (the same keys as a vault) or a random medium key that the slot wraps.
+- **Names.** "Journal" now names the tool and the store. The old "journal" (the chain of one source) is *journal chain* in the glossary, and `format.md` and the code still use the old word. "Vault config" and "vault ID" become *store config* and *store ID* in the glossary. Rename them in the format and in the code.
+
 ## Parked format decisions
 
 - **Describe sources in the vault.** For the first working system a source (name, connector type, selection, priority) lives only in the node's local configuration. Before version 1 the vault needs it too, so that a person can move to a new host and a reader can show names. The likely design is a small R-class *source record* object that delta entries reference, so a rename or a priority change is versioned. The record holds the description only, never connection secrets such as OAuth tokens (ADR 0004). The node writes it sealed to the read public key and cannot read it back. After a move, the owner restores the description and authorizes the sources again.
@@ -48,6 +58,7 @@ Remove an item when it is done. The history is in git.
 
 ## Cleanups
 
+- ADR 0019 says that source IDs are 16 random bytes. Section 5.4.5.1 of the format, the glossary and the roadmap say that a source ID is derived from the name of the source. The format is what the code does. Fix the ADR, or decide that the ID should be random.
 - Section 11.3.1 of the format mentions a "combined delta entry" that the glossary does not define.
 - ADR 0007 says that an item record "lives" in the same pack as its content. Section 6.2 of the format says SHOULD.
 - **Progress of a connector.** The engine reports the step "listing the source", and a connector cannot say more yet. A folder with millions of files, and later a cloud source (connecting, signing in, a page of a list), shows only the time that the step takes. When the first connector needs it, `Connector::changes` gets a way to report (for example the number of items found so far). `nilperit-cli` has no `--quiet` flag, so a scheduled run always writes a line every 30 seconds to its error output. Add the flag if that is in the way.

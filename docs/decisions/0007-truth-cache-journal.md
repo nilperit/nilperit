@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-21
 
+> **Terminology by ADR 0020.** "Journal" below means the *journal chain* of one source. The word *journal* now names the tool and the store (0020). The decision itself is unchanged.
+
 ## Context
 
 Losing a piece of storage must never invalidate everything. If metadata (item maps, snapshot headers) were the only record of what exists and when, losing it would hide many items even though their data is intact. Item records alone say *what* existed, but not *when* something was deleted, and they are immutable, so they cannot be updated later. History must also be easy to cut off without affecting the current state, much like a shallow git history.

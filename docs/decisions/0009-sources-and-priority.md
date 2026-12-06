@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-21
 
+> **Terminology by ADR 0020.** "Connector" is the code inside a *collector*, and "journal" means the *journal chain*. A source still has its own chain, retention and priority.
+
 ## Context
 
 Not all data is equally important: a banking folder matters more than a spam folder. When time or space is short ("if I have to run"), the most critical data must exist first.

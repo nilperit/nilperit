@@ -1,7 +1,9 @@
 # 0016. Compression recorded per object
 
-- Status: Accepted
+- Status: Accepted (amended by 0021)
 - Date: 2026-11-22
+
+> **Amended by ADR 0021.** In a pack with `none` there is no encryption, so compressed bytes are visible. The size side channel and the hostile-data argument below apply to sealed packs. The rule that IDs hash the bytes before compression stands.
 
 ## Context
 

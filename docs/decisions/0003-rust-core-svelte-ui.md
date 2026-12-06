@@ -1,7 +1,9 @@
 # 0003. Rust for the core, Svelte for the UI, decrypt in the client
 
-- Status: Accepted
+- Status: Accepted (amended by 0020, 0021)
 - Date: 2026-11-21
+
+> **Amended by ADR 0020, 0021.** The key rules changed. "Write-only node" is now *write-only vault*: a vault seals with the read public key and cannot read back. A journal is plain and needs no key to browse. The browser still decrypts in the client for vaults and media. Which tool hosts the API and the UI is open.
 
 ## Context
 

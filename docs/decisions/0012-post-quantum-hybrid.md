@@ -1,7 +1,9 @@
 # 0012. Hybrid post-quantum encryption from day one
 
-- Status: Accepted
+- Status: Accepted (amended by 0021)
 - Date: 2026-11-21
+
+> **Amended by ADR 0021.** The hybrid seal applies to *vaults* only. A journal uses `none` and a medium uses a password key slot. Nothing else in this ADR changes.
 
 ## Context
 
