@@ -1,14 +1,14 @@
 //! Tests of the policy that follows symbolic links.
 
 use crate::test_util::{TempDir, run};
-use crate::{FolderConnector, Symlinks};
+use crate::{FolderCollector, Symlinks};
 use std::fs;
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-fn follow(root: &Path) -> FolderConnector {
-    FolderConnector::new(root).symlinks(Symlinks::Follow)
+fn follow(root: &Path) -> FolderCollector {
+    FolderCollector::new(root).symlinks(Symlinks::Follow)
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn a_link_to_a_file_stored_elsewhere_is_the_file_under_the_path_of_the_link() {
         ]
     );
     // The default does not follow the link.
-    let (_, listing, _) = run(&mut FolderConnector::new(&dir.0));
+    let (_, listing, _) = run(&mut FolderCollector::new(&dir.0));
     assert_eq!(
         listing[1],
         (b"work/report.pdf".to_vec(), Err(io::ErrorKind::Unsupported))
@@ -107,7 +107,7 @@ fn a_link_that_goes_nowhere_makes_the_list_incomplete() {
         ]
     );
     // Without following, the link is skipped as before, and the list is complete.
-    let (complete, _, _) = run(&mut FolderConnector::new(&dir.0));
+    let (complete, _, _) = run(&mut FolderCollector::new(&dir.0));
     assert!(complete);
 }
 
