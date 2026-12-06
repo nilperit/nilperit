@@ -2,10 +2,11 @@
 
 use crate::chunking::default_profiles;
 use crate::target::WriteTarget;
-use nilperit_crypto::seal::KEM_NAME;
 use nilperit_crypto::{CryptoRng, RootSeed, config_mac};
-use nilperit_format::pack::{ENCRYPTION_XCHACHA20_POLY1305, FORMAT_VERSION, HASH_BLAKE3};
-use nilperit_format::{ObjectError, VaultConfig, VaultEssentials, VaultId, join_config_file};
+use nilperit_format::pack::{CipherSuite, FORMAT_VERSION, HASH_BLAKE3};
+use nilperit_format::{
+    ObjectError, VaultConfig, VaultEssentials, VaultId, join_config_file, plain_check_value,
+};
 use nilperit_reader::TargetError;
 use nilperit_reader::layout::{CONFIG_A, CONFIG_B, PACKS_DIR, SNAPSHOTS_DIR};
 use std::fmt;
@@ -63,11 +64,46 @@ pub async fn check_empty<T: WriteTarget>(target: &T) -> Result<(), InitError> {
 ///
 /// It refuses a target that has a config file, a pack or a snapshot header. It
 /// writes `config-a` and then `config-b` (format.md 7.2.5). The vault config has
-/// sequence 1, the public part of the read key of `seed`, and the default chunking
-/// profiles.
+/// sequence 1, the cipher suite of a vault, the public part of the read key of `seed`, a MAC,
+/// and the default chunking profiles.
 pub async fn create_vault<T: WriteTarget, R: CryptoRng>(
     target: &T,
     seed: &RootSeed,
+    rng: &mut R,
+) -> Result<VaultId, InitError> {
+    let essentials = |vault_id| VaultEssentials {
+        format_version: FORMAT_VERSION,
+        vault_id,
+        cipher_suite: CipherSuite::Sealed,
+        hash: HASH_BLAKE3.into(),
+        read_public_key: Some(seed.read_key().public_key().to_bytes().to_vec()),
+    };
+    let mac = |map: &[u8]| config_mac(&seed.writer_key().config_mac_key(), map);
+    create_store(target, essentials, mac, rng).await
+}
+
+/// Makes a new journal on a target and returns its store ID. A journal has the cipher suite
+/// `none`: its config has no key, and ends with a check value (format.md 3.3.8, 7.4.1).
+///
+/// Otherwise it works as [`create_vault`].
+pub async fn create_journal<T: WriteTarget, R: CryptoRng>(
+    target: &T,
+    rng: &mut R,
+) -> Result<VaultId, InitError> {
+    let essentials = |vault_id| VaultEssentials {
+        format_version: FORMAT_VERSION,
+        vault_id,
+        cipher_suite: CipherSuite::None,
+        hash: HASH_BLAKE3.into(),
+        read_public_key: None,
+    };
+    create_store(target, essentials, plain_check_value, rng).await
+}
+
+async fn create_store<T: WriteTarget, R: CryptoRng>(
+    target: &T,
+    essentials: impl FnOnce(VaultId) -> VaultEssentials,
+    value_at_the_end: impl FnOnce(&[u8]) -> [u8; 32],
     rng: &mut R,
 ) -> Result<VaultId, InitError> {
     check_empty(target).await?;
@@ -76,20 +112,12 @@ pub async fn create_vault<T: WriteTarget, R: CryptoRng>(
     rng.fill_bytes(&mut id);
     let vault_id = VaultId::from_bytes(id);
     let config = VaultConfig {
-        essentials: VaultEssentials {
-            format_version: FORMAT_VERSION,
-            vault_id,
-            encryption: ENCRYPTION_XCHACHA20_POLY1305.into(),
-            hash: HASH_BLAKE3.into(),
-            key_encapsulation: KEM_NAME.into(),
-            read_public_key: seed.read_key().public_key().to_bytes().to_vec(),
-        },
+        essentials: essentials(vault_id),
         sequence: 1,
         chunking_profiles: default_profiles(),
     };
     let map = config.encode().map_err(InitError::Config)?;
-    let mac = config_mac(&seed.writer_key().config_mac_key(), &map);
-    let file = join_config_file(&map, &mac).map_err(InitError::Config)?;
+    let file = join_config_file(&map, &value_at_the_end(&map)).map_err(InitError::Config)?;
     target.put(CONFIG_A, &file).await?;
     target.put(CONFIG_B, &file).await?;
     Ok(vault_id)
@@ -198,5 +226,30 @@ mod tests {
         let flaky = Flaky::new(&target, 0);
         assert!(block_on(create_vault(&flaky, &seed(), &mut TestRng::new(1))).is_err());
         assert!(block_on(target.len(CONFIG_A)).is_err());
+    }
+
+    #[test]
+    fn makes_a_journal_that_the_reader_opens_with_no_key_in_the_config() {
+        let target = MemoryTarget::new();
+        let id = block_on(create_journal(&target, &mut TestRng::new(1))).unwrap();
+        let vault = block_on(Vault::open(&target, &seed())).unwrap();
+        let config = vault.config();
+        assert_eq!(config.essentials.vault_id, id);
+        assert_eq!(config.essentials.cipher_suite, CipherSuite::None);
+        assert_eq!(config.essentials.read_public_key, None);
+        assert_eq!(config.chunking_profiles, default_profiles());
+        // The file ends with the BLAKE3 hash of the map, and a vault does not accept it.
+        let file = block_on(target.read(CONFIG_A)).unwrap();
+        let (map, value) = nilperit_format::split_config_file(&file).unwrap();
+        assert_eq!(value, plain_check_value(map));
+        assert_eq!(file, block_on(target.read(CONFIG_B)).unwrap());
+    }
+
+    #[test]
+    fn a_journal_never_goes_over_a_vault_or_its_data() {
+        let target = MemoryTarget::new();
+        block_on(create_vault(&target, &seed(), &mut TestRng::new(1))).unwrap();
+        let result = block_on(create_journal(&target, &mut TestRng::new(2)));
+        assert!(matches!(result, Err(InitError::NotEmpty)));
     }
 }

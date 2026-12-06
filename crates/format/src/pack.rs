@@ -381,6 +381,13 @@ pub fn check_value(header: &[u8], table: &[u8]) -> [u8; CHECK_VALUE_SIZE] {
     *hasher.finalize().as_bytes()
 }
 
+/// The check value of a file that is not a pack (format.md 3.3.7.3 and 3.3.8): the BLAKE3 hash
+/// of its bytes, in normal mode. A config file and a snapshot header file of a journal end with
+/// it. It finds damage, and it does not find an attacker.
+pub fn plain_check_value(bytes: &[u8]) -> [u8; CHECK_VALUE_SIZE] {
+    *blake3::hash(bytes).as_bytes()
+}
+
 /// The trailer of a pack, split into its parts (format.md 6.7.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trailer<'a> {

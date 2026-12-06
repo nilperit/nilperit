@@ -312,7 +312,11 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
         clock: &clock,
         rng,
         chunker,
-        builder: PackBuilder::new(credential, PackClass::Data),
+        builder: PackBuilder::with_suite(
+            credential,
+            PackClass::Data,
+            vault.config().essentials.cipher_suite,
+        ),
         packs: Vec::new(),
         new_ids: BTreeSet::new(),
         pending: Vec::new(),
@@ -534,7 +538,11 @@ impl<'a, T: WriteTarget, R: CryptoRng> Session<'a, T, R> {
     async fn close_pack(&mut self) -> Result<(), SyncError> {
         let builder = std::mem::replace(
             &mut self.builder,
-            PackBuilder::new(self.credential, PackClass::Data),
+            PackBuilder::with_suite(
+                self.credential,
+                PackClass::Data,
+                self.vault.config().essentials.cipher_suite,
+            ),
         );
         if !builder.is_empty() {
             let pack = builder.finish(self.rng)?;
@@ -816,6 +824,50 @@ mod tests {
                 ("empty".to_string(), Vec::new()),
             ]
         );
+    }
+
+    #[test]
+    fn a_run_into_a_journal_writes_plain_packs_and_the_reader_reads_it_back() {
+        use crate::vault_init::create_journal;
+        let target = MemoryTarget::new();
+        block_on(create_journal(&target, &mut TestRng::new(1))).unwrap();
+        let credential = Credential::from_seed(&seed());
+        let source = source_id(&credential, "test").unwrap();
+        let big = data(1, 600_000);
+        let mut connector =
+            ListConnector::new(&[("docs/a.bin", &big), ("docs/b.txt", b"a plain text")]);
+        let report = run_default(&target, &credential, source, &mut connector);
+        assert_eq!((report.commits, report.items_new), (1, 2));
+
+        // Nothing is encrypted: the bytes of a small file are in a pack, and the file of the
+        // snapshot header is the stored bytes and a check value.
+        let packs = block_on(target.list("packs")).unwrap();
+        assert!(packs.iter().any(|path| {
+            let bytes = block_on(target.read(path)).unwrap();
+            bytes.windows(12).any(|window| window == b"a plain text")
+        }));
+        let snapshots = block_on(target.list("snapshots")).unwrap();
+        assert_eq!(snapshots.len(), 1);
+        let file = block_on(target.read(&snapshots[0])).unwrap();
+        let (stored, check) = file.split_at(file.len() - 32);
+        assert_eq!(check, nilperit_format::plain_check_value(stored));
+
+        let state = read_state(&target, &seed(), &source).unwrap();
+        assert_eq!(
+            state.files,
+            [
+                ("docs/a.bin".to_string(), big.clone()),
+                ("docs/b.txt".to_string(), b"a plain text".to_vec()),
+            ]
+        );
+        // A second run adds a change, and the reader still reads the journal.
+        let mut connector =
+            ListConnector::new(&[("docs/a.bin", &big), ("docs/b.txt", b"another text")]);
+        let report = run_default(&target, &credential, source, &mut connector);
+        assert_eq!((report.items_changed, report.items_unchanged), (1, 1));
+        let state = read_state(&target, &seed(), &source).unwrap();
+        assert_eq!(state.sequence, 2);
+        assert_eq!(state.files[1].1, b"another text");
     }
 
     #[test]

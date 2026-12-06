@@ -1140,6 +1140,12 @@ A.13.1. The config of a journal (cipher suite `none`, no read public key). The s
 | The CBOR map (69 bytes) | `a60100020103501111111111111111111111111111111104646e6f6e650566626c616b65330782850165666978656400001a00040000850265666978656400001a00200000` |
 | The check value (BLAKE3 of the map, see 3.3.8) | `ad9859728b7af2331d064dfe70f82094b11de6b4dbad9b4b8adbffd54aed2e2c` |
 
+A.13.1.1. The config file is the map followed by the check value (101 bytes):
+
+```
+a60100020103501111111111111111111111111111111104646e6f6e650566626c616b65330782850165666978656400001a00040000850265666978656400001a00200000ad9859728b7af2331d064dfe70f82094b11de6b4dbad9b4b8adbffd54aed2e2c
+```
+
 A.13.2. The snapshot header of a journal. It is the snapshot header of A.10.4, except that the copy of the essential fields has the keys 1, 3, 4, and 5 only, and the cipher suite is `none`. The stored bytes (132 bytes) are:
 
 ```

@@ -7,17 +7,14 @@ use core::convert::Infallible;
 use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
-use nilperit_crypto::seal::KEM_NAME;
 use nilperit_crypto::{
     AeadKey, DedupKey, ReadKey, RootSeed, WriterKey, config_mac, encrypt, seal_pack_key,
 };
-use nilperit_format::pack::{
-    CipherSuite, ENCRYPTION_XCHACHA20_POLY1305, FOOTER_SIZE, HASH_BLAKE3, check_value,
-};
+use nilperit_format::pack::{CipherSuite, FOOTER_SIZE, HASH_BLAKE3, check_value};
 use nilperit_format::{
     ChunkingProfile, Compression, DeltaEntry, Footer, Header, KeyClass, ObjectId, ObjectTable,
     ObjectTableEntry, PackClass, PackName, SnapshotHeader, SnapshotId, SourceId, Trailer,
-    VaultConfig, VaultEssentials, VaultId, join_config_file,
+    VaultConfig, VaultEssentials, VaultId, join_config_file, plain_check_value,
 };
 use x_wing::kem::common::rand_core::{TryCryptoRng, TryRng};
 
@@ -232,16 +229,15 @@ pub fn build_pack_with(
     (pack, ids)
 }
 
-/// A vault config for the root seed.
+/// A sealed vault config for the root seed.
 pub fn config(seed: &RootSeed, sequence: u64, vault_id: u8) -> VaultConfig {
     VaultConfig {
         essentials: VaultEssentials {
             format_version: 0,
             vault_id: VaultId::from_bytes([vault_id; 16]),
-            encryption: ENCRYPTION_XCHACHA20_POLY1305.to_string(),
+            cipher_suite: CipherSuite::Sealed,
             hash: HASH_BLAKE3.to_string(),
-            key_encapsulation: KEM_NAME.to_string(),
-            read_public_key: seed.read_key().public_key().to_bytes().to_vec(),
+            read_public_key: Some(seed.read_key().public_key().to_bytes().to_vec()),
         },
         sequence,
         chunking_profiles: alloc::vec![ChunkingProfile {
@@ -252,6 +248,20 @@ pub fn config(seed: &RootSeed, sequence: u64, vault_id: u8) -> VaultConfig {
             max_size: 262_144,
         }],
     }
+}
+
+/// The config of a journal: the cipher suite `none`, and no read public key.
+pub fn plain_config(sequence: u64, vault_id: u8) -> VaultConfig {
+    let mut config = config(&test_seed(), sequence, vault_id);
+    config.essentials.cipher_suite = CipherSuite::None;
+    config.essentials.read_public_key = None;
+    config
+}
+
+/// The bytes of the config file of a journal: the map and its check value.
+pub fn plain_config_file(config: &VaultConfig) -> Vec<u8> {
+    let map = config.encode().unwrap();
+    join_config_file(&map, &plain_check_value(&map)).unwrap()
 }
 
 /// The bytes of a config file that `seed` authenticates.
@@ -278,6 +288,27 @@ pub fn vault_with(
     files: &[(alloc::string::String, Vec<u8>)],
 ) -> crate::Vault<crate::MemoryTarget> {
     block_on(crate::Vault::open(target_with(packs, files), &test_seed())).unwrap()
+}
+
+/// Opens a journal (the cipher suite `none`) in memory, with the given packs and extra files.
+/// The keys are still those of `test_seed()`: until step 2 of the roadmap the reader needs the
+/// dedup key for the object IDs. The config of the journal has no key.
+pub fn journal_with(
+    packs: &[&[u8]],
+    files: &[(alloc::string::String, Vec<u8>)],
+) -> crate::Vault<crate::MemoryTarget> {
+    let target = crate::MemoryTarget::new();
+    target.insert(
+        crate::layout::CONFIG_A,
+        plain_config_file(&plain_config(1, 1)),
+    );
+    for bytes in packs {
+        target.insert(&crate::layout::pack_path(&pack_name(bytes)), bytes.to_vec());
+    }
+    for (path, bytes) in files {
+        target.insert(path, bytes.clone());
+    }
+    block_on(crate::Vault::open(target, &test_seed())).unwrap()
 }
 
 /// The same vault as `vault_with`, opened as a node opens it: without the read key.
@@ -335,6 +366,15 @@ pub fn header(
 pub fn snapshot_file(header: &SnapshotHeader) -> Vec<u8> {
     let key = test_seed().writer_key().snapshot_header_key();
     encrypt(&key, &[], &header.encode().unwrap(), &mut TestRng(5)).unwrap()
+}
+
+/// The file of a snapshot header in a journal: the stored bytes and a check value
+/// (format.md 3.3.7.3).
+pub fn plain_snapshot_file(header: &SnapshotHeader) -> Vec<u8> {
+    let mut file = header.encode().unwrap();
+    let check = plain_check_value(&file);
+    file.extend_from_slice(&check);
+    file
 }
 
 /// The path and the bytes of a snapshot header file, ready for `vault_with`.

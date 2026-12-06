@@ -11,7 +11,7 @@ use nilperit_format::pack::CipherSuite;
 use nilperit_format::{
     Change, ChunkingProfile, ContentHash, ContentObject, DeltaEntry, Envelope, HolderId, ItemKey,
     ItemRecord, LockFile, ObjectId, ObjectTable, SnapshotHeader, SnapshotId, SourceId, Statistics,
-    VaultConfig, VaultEssentials, VaultId, join_config_file,
+    VaultConfig, VaultEssentials, VaultId, join_config_file, plain_check_value,
 };
 
 /// A sealed pack of 412 bytes: the objects of A.8 with the header of the cipher suite.
@@ -48,14 +48,23 @@ fn metadata() -> Vec<u8> {
     vec![0xa1, 0x64, b'm', b'o', b'd', b'e', 0x19, 0x01, 0xa4]
 }
 
+/// The essential fields of a vault (sealed, with a read public key).
 fn essentials() -> VaultEssentials {
     VaultEssentials {
         format_version: 0,
         vault_id: VaultId::from_bytes([0x11; 16]),
-        encryption: "xchacha20-poly1305".into(),
+        cipher_suite: CipherSuite::Sealed,
         hash: "blake3".into(),
-        key_encapsulation: "x-wing-draft-06".into(),
-        read_public_key: (0..32).collect(),
+        read_public_key: Some((0..32).collect()),
+    }
+}
+
+/// The essential fields of a journal (`none`, no read public key).
+fn plain_essentials() -> VaultEssentials {
+    VaultEssentials {
+        cipher_suite: CipherSuite::None,
+        read_public_key: None,
+        ..essentials()
     }
 }
 
@@ -150,7 +159,15 @@ fn snapshot_headers() -> Vec<Vec<u8>> {
         }),
         ..first.clone()
     };
-    vec![first.encode().unwrap(), second.encode().unwrap()]
+    let journal = SnapshotHeader {
+        vault: plain_essentials(),
+        ..first.clone()
+    };
+    vec![
+        first.encode().unwrap(),
+        second.encode().unwrap(),
+        journal.encode().unwrap(),
+    ]
 }
 
 fn vault_configs() -> Vec<Vec<u8>> {
@@ -176,7 +193,14 @@ fn vault_configs() -> Vec<Vec<u8>> {
     };
     let map = config.encode().unwrap();
     let file = join_config_file(&map, &[0x5a; 32]).unwrap();
-    vec![map, file]
+    // The config of a journal: no read public key, and a check value at the end.
+    let plain = VaultConfig {
+        essentials: plain_essentials(),
+        ..config
+    };
+    let plain_map = plain.encode().unwrap();
+    let plain_file = join_config_file(&plain_map, &plain_check_value(&plain_map)).unwrap();
+    vec![map, file, plain_map, plain_file]
 }
 
 fn lock_files() -> Vec<Vec<u8>> {

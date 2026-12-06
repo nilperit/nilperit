@@ -62,8 +62,13 @@ const A9_INDEX_SEGMENT_KEY: &str =
     "0e2db11232654989fd38827244a634d1ea545f11500c7453c63419997ae7b75f";
 const A9_PACK_OBJECT_KEY: &str = "b51b12b1ff96580e7e9faf30f1eacfa111927612515cee94780e4d4fa8a81508";
 const A9_PACK_TABLE_KEY: &str = "ddc557fb4f9ce07ae8c74f25b59982ccad494a32786ac3eb27b83fbfa59834c0";
-const A9_CONFIG_MAP: &str = "a80100020103501111111111111111111111111111111104727863686163686132302d706f6c79313330350566626c616b6533066f782d77696e672d64726166742d3036075820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0882850165666978656400001a00040000850265666978656400001a00200000";
-const A9_CONFIG_MAC: &str = "30c8938f3fdf3772fc4c9cd43ab4e1369ba11213952739ad63557d7b79b9fc25";
+// The config file of A.9.5 is the map and the MAC. The snapshot header file of A.10.5 is the
+// nonce, the ciphertext and the tag of the snapshot header of A.10.4.
+const A9_CONFIG_FILE: &str = include_str!("../../fuzz/vectors/a09_5_vault_config_file.hex");
+const A10_SNAPSHOT_HEADER: &str =
+    include_str!("../../fuzz/vectors/a10_4_snapshot_header_vault.hex");
+const A10_SNAPSHOT_FILE: &str =
+    include_str!("../../fuzz/vectors/a10_5_snapshot_header_file_vault.hex");
 
 fn a9_root() -> RootSeed {
     RootSeed::from_bytes(range32(0xa0))
@@ -114,10 +119,32 @@ fn a9_keys_from_the_writer_key() {
 }
 
 #[test]
+fn a10_snapshot_header_file() {
+    // Nonce `04` x 24, then the encryption with the snapshot header key and empty data.
+    let key = a9_root().writer_key().snapshot_header_key();
+    let file = hex(A10_SNAPSHOT_FILE.trim());
+    assert_eq!(file[..24], [4u8; 24]);
+    assert_eq!(
+        decrypt(&key, &[], &file).unwrap(),
+        hex(A10_SNAPSHOT_HEADER.trim())
+    );
+    let again = encrypt(
+        &key,
+        &[],
+        &hex(A10_SNAPSHOT_HEADER.trim()),
+        &mut FixedRng(4),
+    )
+    .unwrap();
+    assert_eq!(again, file);
+}
+
+#[test]
 fn a9_config_mac() {
     let key = a9_root().writer_key().config_mac_key();
-    let map = hex(A9_CONFIG_MAP);
-    let mac = bytes32(A9_CONFIG_MAC);
+    let file = hex(A9_CONFIG_FILE.trim());
+    let (map, mac) = file.split_at(file.len() - 32);
+    let map = map.to_vec();
+    let mac: [u8; 32] = mac.try_into().unwrap();
     assert_eq!(config_mac(&key, &map), mac);
     assert!(verify_config_mac(&key, &map, &mac));
     let mut bad = map.clone();
