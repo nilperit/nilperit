@@ -245,11 +245,14 @@ mod tests {
 
     fn new_vault(target: &MemoryTarget, rng: &mut TestRng) -> VaultEssentials {
         block_on(create_vault(target, &seed(), rng)).unwrap();
-        block_on(Vault::open(target, &seed()))
-            .unwrap()
-            .config()
-            .essentials
-            .clone()
+        block_on(Vault::open(
+            target,
+            nilperit_crypto::Keys::from_seed(&seed()),
+        ))
+        .unwrap()
+        .config()
+        .essentials
+        .clone()
     }
 
     #[test]
@@ -387,7 +390,11 @@ mod tests {
             );
 
             // No snapshot header: a reader sees no new data.
-            let vault = block_on(Vault::open(&target, &seed())).unwrap();
+            let vault = block_on(Vault::open(
+                &target,
+                nilperit_crypto::Keys::from_seed(&seed()),
+            ))
+            .unwrap();
             let snapshots = block_on(vault.read_snapshots()).unwrap();
             assert!(snapshots.headers().is_empty(), "{working_writes}");
             // The packs that were written are orphans: valid, and not an error.
@@ -438,7 +445,11 @@ mod tests {
             &mut rng,
         ))
         .unwrap();
-        let vault = block_on(Vault::open(&target, &seed())).unwrap();
+        let vault = block_on(Vault::open(
+            &target,
+            nilperit_crypto::Keys::from_seed(&seed()),
+        ))
+        .unwrap();
         assert_eq!(
             block_on(vault.read_snapshots()).unwrap().headers(),
             [header]
@@ -474,7 +485,11 @@ mod tests {
             &mut rng,
         ));
         assert!(matches!(result, Err(CommitError::Lock(LockError::Lost))));
-        let vault = block_on(Vault::open(&target, &seed())).unwrap();
+        let vault = block_on(Vault::open(
+            &target,
+            nilperit_crypto::Keys::from_seed(&seed()),
+        ))
+        .unwrap();
         assert_eq!(block_on(vault.scan_packs()).unwrap().packs().count(), 0);
         assert!(
             block_on(vault.read_snapshots())

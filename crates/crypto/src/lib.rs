@@ -23,6 +23,7 @@ extern crate alloc;
 
 pub mod aead;
 pub mod hash;
+pub mod keyring;
 pub mod keys;
 pub mod mac;
 pub mod seal;
@@ -34,6 +35,7 @@ pub use aead::{AeadError, decrypt, encrypt};
 pub use hash::{
     ContentHasher, DedupKey, DomainKey, DomainKeys, HASH_LEN, HashDomain, SOURCE_ID_LEN, SizeError,
 };
+pub use keyring::Keys;
 pub use keys::{AeadKey, MacKey, PhraseError, RootSeed, WriterKey};
 pub use mac::{config_mac, verify_config_mac};
 pub use seal::{ReadKey, ReadPublicKey, SealError, open_seal, seal_pack_key};

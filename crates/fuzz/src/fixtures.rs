@@ -3,8 +3,7 @@
 //! The keys are those of the test vector A.8 of format.md (the pack). So the objects of
 //! that pack are valid input, and the seeds are real.
 
-use nilperit_crypto::{DedupKey, ReadKey, WriterKey};
-use nilperit_reader::Keys;
+use nilperit_crypto::{DedupKey, Keys, ReadKey, WriterKey};
 use rand_core::{TryCryptoRng, TryRng};
 use std::convert::Infallible;
 use std::future::Future;

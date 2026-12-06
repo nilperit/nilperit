@@ -3,6 +3,8 @@
 #
 # - format, crypto and reader must not depend on a network client, an OAuth
 #   crate or an async runtime.
+# - the reader must not depend on the crypto crate: a vault or a medium gives it the keys
+#   through the Keyring trait of the format crate (roadmap, step 1.3).
 # - format, crypto, reader, recover and wasm (the reader side) must not depend
 #   on the writer or on anything above it.
 #
@@ -44,6 +46,7 @@ check() { # crate, pattern, reason
 for crate in "${reader_side_crates[@]}"; do
   has_package "$crate" && check "$crate" "$forbidden_upward" "writer side"
 done
+has_package nilperit-reader && check nilperit-reader '^nilperit-crypto$' "the crypto crate (use the Keyring trait)"
 for crate in "${no_io_crates[@]}"; do
   has_package "$crate" && check "$crate" "$forbidden_io" "network, OAuth or async runtime"
 done

@@ -6,7 +6,6 @@ use crate::target::{Target, TargetError};
 use crate::vault::Vault;
 use alloc::vec::Vec;
 use core::fmt;
-use nilperit_crypto::decrypt;
 use nilperit_format::pack::CHECK_VALUE_SIZE;
 use nilperit_format::{
     CipherSuite, ObjectError, SnapshotHeader, SnapshotId, SourceId, plain_check_value,
@@ -126,7 +125,9 @@ impl<T: Target> Vault<T> {
         // A sealed store: one W object (format.md 3.3.7.1). A journal: the stored bytes and a
         // check value (format.md 3.3.7.3).
         let stored = match self.config().essentials.cipher_suite {
-            CipherSuite::Sealed => decrypt(&self.keys().writer().snapshot_header_key(), &[], &file)
+            CipherSuite::Sealed => self
+                .keys()
+                .open_snapshot_header(&file)
                 .map_err(|_| SnapshotRejected::NotAuthentic)?,
             CipherSuite::None => {
                 let split = file

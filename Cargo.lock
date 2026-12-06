@@ -409,6 +409,7 @@ dependencies = [
  "bip39",
  "blake3",
  "chacha20poly1305",
+ "nilperit-format",
  "x-wing",
  "zeroize",
 ]

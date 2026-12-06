@@ -57,9 +57,8 @@ impl<T: Target> Vault<T> {
         let record = ItemRecord::decode(&stored).map_err(|e| ContentError::Invalid(*id, e))?;
         let expected = self
             .keys()
-            .domains()
             .item_key(record.source_id.as_bytes(), &record.native_id)
-            .map_err(|_| ContentError::Inconsistent("the native ID is too large"))?;
+            .ok_or(ContentError::Inconsistent("the native ID is too large"))?;
         if expected != *key.as_bytes() {
             return Err(ContentError::Inconsistent(
                 "the item key is not the key of the item record",
@@ -92,7 +91,7 @@ impl<T: Target> Vault<T> {
             .map_err(widen)?;
         let content = ContentObject::decode(&stored).map_err(|e| ContentError::Invalid(*id, e))?;
 
-        let mut hasher = self.keys().domains().content_hasher();
+        let mut hasher = self.keys().content_hasher();
         let mut total: u64 = 0;
         for chunk_id in &content.chunks {
             let chunk = self

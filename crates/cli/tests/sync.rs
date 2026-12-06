@@ -18,7 +18,11 @@ use std::path::Path;
 /// What a restore finds in the vault for a source: native ID and bytes of each item.
 fn restored(made: &Made, name: &str) -> BTreeMap<Vec<u8>, Vec<u8>> {
     let target = FsTarget::new(&made.vault);
-    let vault = block_on(Vault::open(target, &made.seed)).unwrap();
+    let vault = block_on(Vault::open(
+        target,
+        nilperit_crypto::Keys::from_seed(&made.seed),
+    ))
+    .unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let snapshots = block_on(vault.read_snapshots()).unwrap();
     let source: SourceId = source_id(&Credential::from_seed(&made.seed), name).unwrap();

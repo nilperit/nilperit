@@ -189,7 +189,11 @@ mod tests {
         target.insert(&pack_path(&pack_name(&a)), a.clone());
         target.insert("packs/ab/temporary", vec![1, 2, 3]);
         target.insert("packs/notes.txt", vec![1, 2, 3]);
-        let vault = block_on(Vault::open(target, &test_seed())).unwrap();
+        let vault = block_on(Vault::open(
+            target,
+            nilperit_crypto::Keys::from_seed(&test_seed()),
+        ))
+        .unwrap();
         let index = block_on(vault.scan_packs()).unwrap();
         assert_eq!(index.packs().count(), 1);
         assert!(index.skipped().is_empty());

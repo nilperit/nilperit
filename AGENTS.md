@@ -58,7 +58,7 @@ nilperit-collector-*, nilperit-vault, nilperit-exporter
 nilperit-node, nilperit (the program)
 ```
 
-- `nilperit-crypto` is used only by the vault, the exporter and the reader-only side (`nilperit-recover`, `nilperit-wasm`). The journal path needs no key. This means that the reader must reach a cipher suite through a trait, with `none` built in. It must not link `nilperit-crypto` itself. This is a goal of the code plan, and it is not true of the code yet.
+- `nilperit-crypto` is used only by the vault, the exporter and the reader-only side (`nilperit-recover`, `nilperit-wasm`). The journal path needs no key. The reader reaches the keys through the `Keyring` trait of `nilperit-format`, which `nilperit-crypto` implements, and with `none` built in. It must not link `nilperit-crypto` itself (`scripts/check-layering.sh` checks this). Until step 2 of the roadmap, the keyring also makes the object IDs (keyed hashes), so a journal still needs one.
 - `nilperit-fuzz` (the checks for the mutation tests and the fuzzers) is above the journal (today the writer). Nothing that ships may depend on it.
 - Never add a dependency that points "upward" (for example reader → writer).
 - `nilperit-format`, `nilperit-crypto` and `nilperit-reader` must build for `wasm32-unknown-unknown`.

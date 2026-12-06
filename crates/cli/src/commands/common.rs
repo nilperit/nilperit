@@ -88,7 +88,11 @@ pub fn open_vault(
     reporter: &Reporter<'_, '_>,
 ) -> Result<OpenVault, CliError> {
     reporter.report(Status::step("Opening the vault"));
-    let vault = block_on(Vault::open(FsTarget::new(folder), &seed)).map_err(CliError::Vault)?;
+    let vault = block_on(Vault::open(
+        FsTarget::new(folder),
+        nilperit_crypto::Keys::from_seed(&seed),
+    ))
+    .map_err(CliError::Vault)?;
     reporter.report(Status::step("Reading the packs"));
     let index = block_on(vault.scan_packs()).map_err(|e| CliError::Vault(VaultError::Target(e)))?;
     reporter.report(Status::step("Reading the snapshots"));

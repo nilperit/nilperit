@@ -1,7 +1,6 @@
 //! The keys that a writer has: the node credential (format.md 3.2.4).
 
-use nilperit_crypto::{DedupKey, DomainKeys, ReadPublicKey, RootSeed, WriterKey};
-use nilperit_reader::Keys;
+use nilperit_crypto::{DedupKey, DomainKeys, Keys, ReadPublicKey, RootSeed, WriterKey};
 
 /// The node credential: the public part of the read key, the dedup key and the
 /// writer key.
