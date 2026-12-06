@@ -2,7 +2,7 @@
 
 This glossary defines the technical names that NilPerit uses. All other documents use these names with these meanings only.
 
-Status: **Draft**. The glossary describes the toolbox architecture (ADR 0020) and encryption per target (ADR 0021). `format.md`, `overview.md` and the code still use the older terms until they are rewritten (see `roadmap.md`). Where they disagree, the glossary shows the direction.
+Status: **Draft**. The glossary describes the toolbox architecture (ADR 0020) and encryption per target (ADR 0021). `format.md` and `overview.md` follow it. The code still uses the older terms until it is changed (see `roadmap.md`).
 
 ## Conventions
 
@@ -36,6 +36,9 @@ The reader software that a *store* contains. It lets a person read the store wit
 
 **Cache**
 Data that NilPerit can make again from the *truth*. When a cache is missing or damaged, NilPerit rebuilds it. Examples: the *index*, *item maps*, *archive maps*, *snapshot headers*.
+
+**Check value**
+A BLAKE3 hash that ends a *pack* with *cipher suite `none`*, a *store config* of a *journal*, and a file outside packs in a journal. A reader uses it to find damage. It does not find an attacker, because anyone can compute it.
 
 **Checkpoint**
 A *journal entry* that contains the complete state of a *source* at one time: a *checkpoint tree*, an *archive tree*, and the *connector cursor* of that state. A checkpoint does not depend on journal entries before it.
@@ -206,7 +209,7 @@ An immutable file that contains many *objects*. The *cipher suite* in its header
 The last 24 bytes of a *pack*. It gives the position and the size of the *pack trailer* and ends with a fixed end marker.
 
 **Pack header**
-The start of a *pack*: fixed magic bytes, a size, and a CBOR map with the format version, the pack class, the *cipher suite*, and the algorithm names.
+The start of a *pack*: fixed magic bytes, a size, and a CBOR map with the format version, the pack class, the *cipher suite*, and the hash name.
 
 **Pack key**
 A random key for the *key class* R *objects* in one *sealed pack*. NilPerit *seals* the pack key to the *read key*. A pack with *cipher suite `none`* has no pack key.
@@ -281,7 +284,7 @@ One *connector* account with one selection, for example "Gmail, label Banking". 
 A place where NilPerit data lives, in one of three kinds: a *journal*, a *vault*, or a *medium*. Each kind has its own protection (ADR 0021). "Store" is the general word that "vault" used to be.
 
 **Store config**
-The object at the root of a *store* that contains the format version, the *store ID*, the table of *chunking profiles*, and, for a *vault*, the public part of the *read key*.
+The object at the root of a *store* that contains the format version, the *store ID*, the *cipher suite*, the hash name, the table of *chunking profiles*, and, in a sealed store, the public part of the *read key*. A *check value* or a MAC follows it.
 
 **Store ID**
 16 random bytes in the *store config*. They tell the *replicas* of one store apart from other stores.
