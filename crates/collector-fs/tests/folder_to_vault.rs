@@ -1,14 +1,14 @@
 //! A folder goes into a vault on disk and comes back out. The source, the vault and
 //! the restore are all real folders. This is the first working system, in a test.
 
-use nilperit_connector_fs::{FolderConnector, Symlinks};
+use nilperit_collector_fs::{FolderConnector, Symlinks};
 use nilperit_crypto::RootSeed;
 use nilperit_format::SourceId;
-use nilperit_reader::Vault;
-use nilperit_target_fs::FsTarget;
-use nilperit_writer::{
+use nilperit_journal::{
     Credential, SyncOptions, SyncReport, WriterLock, create_vault, source_id, sync,
 };
+use nilperit_reader::Vault;
+use nilperit_target_fs::FsTarget;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fs;
@@ -214,7 +214,7 @@ fn a_folder_goes_into_a_vault_and_every_file_comes_back() {
     #[cfg(unix)]
     assert_eq!(
         report.failed,
-        [nilperit_writer::FailedItem {
+        [nilperit_journal::FailedItem {
             native_id: b"link".to_vec(),
             kind: io::ErrorKind::Unsupported
         }]
@@ -413,7 +413,7 @@ fn links_to_files_stored_elsewhere_are_backed_up_when_the_connector_follows_them
 
 #[test]
 fn a_file_that_goes_while_the_run_reads_it_counts_as_deleted() {
-    use nilperit_writer::{Changes, Connector, ConnectorError};
+    use nilperit_journal::{Changes, Connector, ConnectorError};
 
     // A source that lists a file that is gone when the engine reads it.
     struct Racing(FolderConnector, PathBuf);

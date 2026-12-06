@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 nilperit-reader.workspace = true
-nilperit-writer.workspace = true
+nilperit-journal.workspace = true
 
 [dev-dependencies]
 nilperit-format.workspace = true

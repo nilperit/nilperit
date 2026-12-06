@@ -43,7 +43,7 @@ These are the choices that the maintainers made again and again. Follow them whe
 
 ## Workspace layout
 
-Strict one-way dependencies (ADR 0014, to be updated by ADR 0020). This is the target. The crates are renamed in a later step of the code plan in `docs/roadmap.md`. Until then `nilperit-journal` is `nilperit-writer`, and `nilperit-collector-*` is `nilperit-connector-*`.
+Strict one-way dependencies (ADR 0014, to be updated by ADR 0020). This is the target. The crates are renamed in a later step of the code plan in `docs/roadmap.md`. Until then `nilperit-journal` is `nilperit-journal`, and `nilperit-collector-*` is `nilperit-connector-*`.
 
 ```
 nilperit-format, nilperit-crypto   (no I/O; must build for wasm32)

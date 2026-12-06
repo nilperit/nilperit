@@ -5,12 +5,12 @@ mod common;
 
 use common::{Made, TempDir, block_on, env, init, nilperit, write};
 use nilperit_format::SourceId;
+use nilperit_journal::{
+    Changes, Connector, ConnectorError, SourceItem, SyncOptions, WriterLock, source_id, sync,
+};
 use nilperit_reader::Vault;
 use nilperit_reader::layout::pack_path;
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::{
-    Changes, Connector, ConnectorError, SourceItem, SyncOptions, WriterLock, source_id, sync,
-};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

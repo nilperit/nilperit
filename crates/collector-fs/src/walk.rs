@@ -1,7 +1,7 @@
 //! The walk through the folder: which items there are, and what to do with links.
 
 use crate::item::{failing, file_item, native_id};
-use nilperit_writer::SourceItem;
+use nilperit_journal::SourceItem;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

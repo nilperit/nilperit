@@ -3,7 +3,7 @@
 //! Layering (ADR 0014): all access to the target goes through a trait, so the browser
 //! can use `fetch` and native code can use the file system. Builds for
 //! `wasm32-unknown-unknown`. No network clients, no OAuth crates, no specific
-//! async runtime. Must never depend on `nilperit-writer`.
+//! async runtime. Must never depend on `nilperit-journal`.
 //!
 //! This crate is `no_std` (with `alloc`), like the format and crypto crates.
 

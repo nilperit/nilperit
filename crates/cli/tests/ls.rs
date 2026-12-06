@@ -4,10 +4,10 @@ mod common;
 
 use common::{Made, TempDir, block_on, env, init, nilperit, write};
 use nilperit_format::SourceId;
+use nilperit_journal::source_id;
 use nilperit_reader::Vault;
 use nilperit_reader::layout::pack_path;
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::source_id;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};

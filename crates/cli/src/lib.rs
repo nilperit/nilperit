@@ -2,7 +2,7 @@
 //! deduplicated history.
 //!
 //! The program is a thin layer. It reads the arguments, calls the
-//! libraries (`nilperit-writer`, `nilperit-reader`, `nilperit-target-fs`), and writes
+//! libraries (`nilperit-journal`, `nilperit-reader`, `nilperit-target-fs`), and writes
 //! what the person needs to see. [`run`] takes everything from outside (arguments,
 //! environment, output, randomness), so that the tests can run it in the process.
 //!

@@ -1,5 +1,5 @@
 [package]
-name = "nilperit-writer"
+name = "nilperit-journal"
 description = "Chunking, packs, commits, retention and sweep for a NilPerit vault"
 version.workspace = true
 edition.workspace = true

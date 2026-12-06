@@ -379,24 +379,24 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "getrandom",
- "nilperit-connector-fs",
+ "nilperit-collector-fs",
  "nilperit-crypto",
  "nilperit-format",
+ "nilperit-journal",
  "nilperit-reader",
  "nilperit-target-fs",
- "nilperit-writer",
  "rand_core",
 ]
 
 [[package]]
-name = "nilperit-connector-fs"
+name = "nilperit-collector-fs"
 version = "0.0.0"
 dependencies = [
  "nilperit-crypto",
  "nilperit-format",
+ "nilperit-journal",
  "nilperit-reader",
  "nilperit-target-fs",
- "nilperit-writer",
  "x-wing",
 ]
 
@@ -429,9 +429,21 @@ dependencies = [
  "miniz_oxide",
  "nilperit-crypto",
  "nilperit-format",
+ "nilperit-journal",
  "nilperit-reader",
- "nilperit-writer",
  "rand_core",
+]
+
+[[package]]
+name = "nilperit-journal"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "miniz_oxide",
+ "nilperit-crypto",
+ "nilperit-format",
+ "nilperit-reader",
+ "x-wing",
 ]
 
 [[package]]
@@ -451,19 +463,7 @@ version = "0.0.0"
 dependencies = [
  "nilperit-crypto",
  "nilperit-format",
- "nilperit-reader",
- "nilperit-writer",
- "x-wing",
-]
-
-[[package]]
-name = "nilperit-writer"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "miniz_oxide",
- "nilperit-crypto",
- "nilperit-format",
+ "nilperit-journal",
  "nilperit-reader",
  "x-wing",
 ]

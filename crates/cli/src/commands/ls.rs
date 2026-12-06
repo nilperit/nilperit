@@ -11,9 +11,9 @@ use crate::error::CliError;
 use crate::exec::block_on;
 use crate::progress::{Reporter, Status, with_reporter};
 use nilperit_format::SourceId;
+use nilperit_journal::source_id;
 use nilperit_reader::{Snapshots, Vault};
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::source_id;
 use std::io::Write;
 use std::process::ExitCode;
 

@@ -2,13 +2,13 @@
 //! read everything back with the reader. Nothing here is in memory except the source.
 
 use nilperit_crypto::RootSeed;
-use nilperit_reader::layout::LOCK_PATH;
-use nilperit_reader::{Target, Vault};
-use nilperit_target_fs::FsTarget;
-use nilperit_writer::{
+use nilperit_journal::{
     Changes, Connector, ConnectorError, Credential, SourceItem, SyncOptions, WriterLock,
     create_vault, source_id, sync,
 };
+use nilperit_reader::layout::LOCK_PATH;
+use nilperit_reader::{Target, Vault};
+use nilperit_target_fs::FsTarget;
 use std::convert::Infallible;
 use std::fs;
 use std::future::Future;

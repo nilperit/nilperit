@@ -16,7 +16,7 @@ path = "src/bin/seed_corpus.rs"
 nilperit-format.workspace = true
 nilperit-crypto.workspace = true
 nilperit-reader.workspace = true
-nilperit-writer.workspace = true
+nilperit-journal.workspace = true
 blake3 = { version = "1", default-features = false }
 minicbor = { version = "2.3.1", default-features = false, features = ["alloc"] }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

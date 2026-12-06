@@ -21,7 +21,7 @@ nilperit-reader ─────────► nilperit-wasm     wasm-bindgen wr
   open, read, verify,  └──► nilperit-recover  reader-only binary
   salvage; I/O behind a trait; builds for wasm32
                    ▼
-nilperit-writer      chunking, packs, commits, retention, sweep, replication
+nilperit-journal      chunking, packs, commits, retention, sweep, replication
                    ▼
 nilperit-connector-* one crate per source (fs, gmail, …)
 nilperit-node        daemon: scheduler, API, reporting, embedded UI

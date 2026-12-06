@@ -1,6 +1,6 @@
 //! The fields of an item: its native ID, its times and its metadata.
 
-use nilperit_writer::{OpenContent, SourceItem};
+use nilperit_journal::{OpenContent, SourceItem};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};

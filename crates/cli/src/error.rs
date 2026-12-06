@@ -1,7 +1,7 @@
 //! The errors of the program. A message tells what went wrong. It never has keys or content.
 
+use nilperit_journal::{InitError, LockError, SyncError};
 use nilperit_reader::{JournalError, VaultError};
-use nilperit_writer::{InitError, LockError, SyncError};
 use std::fmt;
 use std::io;
 

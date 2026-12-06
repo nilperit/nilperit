@@ -380,7 +380,7 @@ dependencies = [
  "nilperit-crypto",
  "nilperit-format",
  "nilperit-reader",
- "nilperit-writer",
+ "nilperit-journal",
  "rand_core",
 ]
 
@@ -402,7 +402,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nilperit-writer"
+name = "nilperit-journal"
 version = "0.0.0"
 dependencies = [
  "blake3",

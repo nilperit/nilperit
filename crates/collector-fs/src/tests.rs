@@ -3,7 +3,7 @@
 use crate::FolderConnector;
 use crate::item::{millis, mode_map};
 use crate::test_util::{Listing, TempDir, block_on, run};
-use nilperit_writer::Connector;
+use nilperit_journal::Connector;
 use std::fs;
 use std::io;
 use std::time::UNIX_EPOCH;

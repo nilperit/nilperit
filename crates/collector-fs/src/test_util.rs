@@ -1,7 +1,7 @@
 //! Helpers of the tests.
 
 use crate::FolderConnector;
-use nilperit_writer::{Connector, SourceItem};
+use nilperit_journal::{Connector, SourceItem};
 use std::fs;
 use std::future::Future;
 use std::io::{self, Read};

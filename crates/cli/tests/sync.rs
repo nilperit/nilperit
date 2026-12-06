@@ -6,10 +6,10 @@ mod common;
 use common::{Made, TempDir, block_on, env, init, journal_id, nilperit, write};
 use nilperit_cli::Environment;
 use nilperit_format::{LockFile, SourceId};
+use nilperit_journal::source_id;
 use nilperit_reader::Vault;
 use nilperit_reader::layout::LOCK_PATH;
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::source_id;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -245,7 +245,7 @@ fn sync_needs_no_credential_and_refuses_a_sealed_vault() {
     let vault = dir.0.join("vault");
     let seed = nilperit_crypto::RootSeed::from_bytes([7; 32]);
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    block_on(nilperit_writer::create_vault(
+    block_on(nilperit_journal::create_vault(
         &FsTarget::new(&vault),
         &seed,
         &mut rng,

@@ -1,5 +1,5 @@
 [package]
-name = "nilperit-connector-fs"
+name = "nilperit-collector-fs"
 description = "The NilPerit connector for a folder on a local file system"
 version.workspace = true
 edition.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-nilperit-writer.workspace = true
+nilperit-journal.workspace = true
 
 [dev-dependencies]
 nilperit-format.workspace = true

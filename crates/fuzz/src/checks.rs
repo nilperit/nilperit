@@ -27,9 +27,9 @@ use nilperit_format::{
     LockFile, ObjectId, ObjectTable, ObjectTableEntry, PackClass, PackName, SnapshotHeader,
     Trailer, VaultConfig, canonical, join_config_file, split_config_file,
 };
+use nilperit_journal::chunking::{ChunkReader, Fixed};
 use nilperit_reader::layout::pack_path;
 use nilperit_reader::{MemoryTarget, Pack};
-use nilperit_writer::chunking::{ChunkReader, Fixed};
 use std::fmt::Debug;
 use std::io::{self, Read};
 

@@ -16,9 +16,9 @@ publish = false
 nilperit-format = { path = "crates/format" }
 nilperit-crypto = { path = "crates/crypto" }
 nilperit-reader = { path = "crates/reader" }
-nilperit-writer = { path = "crates/writer" }
+nilperit-journal = { path = "crates/journal" }
 nilperit-target-fs = { path = "crates/target-fs" }
-nilperit-connector-fs = { path = "crates/connector-fs" }
+nilperit-collector-fs = { path = "crates/collector-fs" }
 nilperit-fuzz = { path = "crates/fuzz" }
 
 [workspace.lints.rust]
