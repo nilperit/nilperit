@@ -491,13 +491,10 @@ pub(crate) mod tests {
 
     use super::*;
 
-    // A sealed pack of 412 bytes. It has the objects of format.md A.8 and the header of the
-    // cipher suite. Its object IDs are keyed hashes of the earlier design (the dedup key
-    // `00 .. 1f`), so it is an interim vector until step 2 of the roadmap adopts A.8. Made with
-    // other software.
-    pub(crate) const PACK_HEX: &str = "894e504b0d0a1a0a32000000a401000200037822782d77696e672d64726166742d30362b7863686163686132302d706f6c79313330350466626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c6a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b581881144c0fd989adddcc5eedb6f47d37397b3cd35618ea3128751e7000000000000009d000000000000004e504b2d454e440a";
-    // The same objects in a pack with `none` (280 bytes). Interim as well.
-    pub(crate) const PACK_NONE_HEX: &str = "894e504b0d0a1a0a13000000a40100020003646e6f6e650466626c616b6533cb48cdc9c90700a30002010102a40181582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e0205035820ba57c82d8e9d4648188e4ef7eac18ec0c841bd7f817d115e1ed84bc0c05cb20e0401a30003010102a1018286582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e01181f07676465666c61746505865820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e0218261852646e6f6e6518524a02cde7b01f65be6946857975eed388524ee768e6e2789257bf740585869e94780000000000000088000000000000004e504b2d454e440a";
+    // The sealed pack of format.md A.8 (412 bytes), and the pack with `none` of A.12 (280 bytes).
+    // Other software than this crate made them (see the start of Appendix A).
+    pub(crate) const PACK_HEX: &str = include_str!("../../fuzz/vectors/a08_5_sealed_pack.hex");
+    pub(crate) const PACK_NONE_HEX: &str = include_str!("../../fuzz/vectors/a12_4_pack_none.hex");
 
     pub(crate) fn unhex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -507,7 +504,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn pack() -> Vec<u8> {
-        unhex(PACK_HEX)
+        unhex(PACK_HEX.trim())
     }
 
     #[test]
@@ -574,7 +571,7 @@ pub(crate) mod tests {
 
     #[test]
     fn reads_the_vector_of_a_pack_with_none() {
-        let pack = unhex(PACK_NONE_HEX);
+        let pack = unhex(PACK_NONE_HEX.trim());
         assert_eq!(pack.len(), 280);
 
         let header = Header::decode(&pack).unwrap();
@@ -617,7 +614,7 @@ pub(crate) mod tests {
             pack[231..388]
         );
 
-        let none = unhex(PACK_NONE_HEX);
+        let none = unhex(PACK_NONE_HEX.trim());
         assert_eq!(
             Header::new(PackClass::Data, CipherSuite::None)
                 .encode()

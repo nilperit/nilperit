@@ -17,8 +17,9 @@ use crate::lock::{LockError, WriterLock};
 use crate::pack_builder::{BuildError, BuiltPack, PackBuilder};
 use crate::progress::{Counts, Progress};
 use crate::target::WriteTarget;
-use nilperit_crypto::{CryptoRng, SizeError};
+use nilperit_crypto::CryptoRng;
 use nilperit_format::MAX_OBJECT_SIZE;
+use nilperit_format::hash::SizeError;
 use nilperit_format::object_type::{CHUNK, CONTENT_OBJECT, DELTA_ENTRY, ITEM_RECORD};
 use nilperit_format::pack::PACKED_OBJECT_OVERHEAD;
 use nilperit_format::{
@@ -178,9 +179,9 @@ from! {
 
 /// The source ID of a source with this name (format.md 5.4.5.1). The name has at
 /// least 1 byte.
-pub fn source_id(credential: &Credential, name: &str) -> Option<SourceId> {
+pub fn source_id(name: &str) -> Option<SourceId> {
     (!name.is_empty())
-        .then(|| SourceId::from_bytes(credential.domains().source_id(name.as_bytes())))
+        .then(|| SourceId::from_bytes(nilperit_format::hash::source_id(name.as_bytes())))
 }
 
 /// The newest committed entry of the journal of the source.
@@ -335,11 +336,10 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
         let hint = item.size;
         // The bytes of this item that the progress has counted.
         session.item_bytes = 0;
-        let key = ItemKey::from_bytes(
-            credential
-                .domains()
-                .item_key(source.as_bytes(), &item.native_id)?,
-        );
+        let key = ItemKey::from_bytes(nilperit_format::hash::item_key(
+            source.as_bytes(),
+            &item.native_id,
+        )?);
         // An item that occurs twice is read once. The second one is reported.
         if !seen.insert(key) {
             session.report.failed.push(FailedItem {
@@ -389,11 +389,10 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
         gone.extend(known_items.keys().filter(|key| !seen.contains(key)));
     } else {
         for native_id in &deleted {
-            let key = ItemKey::from_bytes(
-                credential
-                    .domains()
-                    .item_key(source.as_bytes(), native_id)?,
-            );
+            let key = ItemKey::from_bytes(nilperit_format::hash::item_key(
+                source.as_bytes(),
+                native_id,
+            )?);
             if known_items.contains_key(&key) {
                 gone.insert(key);
             }
@@ -511,10 +510,9 @@ impl<'a, T: WriteTarget, R: CryptoRng> Session<'a, T, R> {
         (closed + self.builder.len()) as u64
     }
 
-    /// Adds an object that the vault does not have yet, and returns its ID. The
-    /// object ID needs the dedup key, which the node has.
+    /// Adds an object that the vault does not have yet, and returns its ID.
     async fn add(&mut self, object_type: u32, stored: &[u8]) -> Result<ObjectId, SyncError> {
-        let id = ObjectId::from_bytes(self.credential.domains().object_id(object_type, stored));
+        let id = ObjectId::from_bytes(nilperit_format::hash::object_id(object_type, stored));
         if self.index.contains(&id) || self.new_ids.contains(&id) {
             if object_type == CHUNK {
                 self.report.chunks_existing += 1;
@@ -578,7 +576,7 @@ impl<'a, T: WriteTarget, R: CryptoRng> Session<'a, T, R> {
                 Ok(reader) => reader,
                 Err(e) => return Ok(Err(e.kind())),
             };
-            let mut hasher = self.credential.domains().content_hasher();
+            let mut hasher = nilperit_format::ContentHasher::new();
             let mut chunk_ids = Vec::new();
             let mut size: u64 = 0;
             for chunk in ChunkReader::new(reader, self.chunker) {
@@ -716,7 +714,7 @@ mod tests {
         let target = MemoryTarget::new();
         block_on(create_vault(&target, &seed(), &mut TestRng::new(1))).unwrap();
         let credential = Credential::from_seed(&seed());
-        let source = source_id(&credential, "test").unwrap();
+        let source = source_id("test").unwrap();
         (target, credential, source)
     }
 
@@ -782,11 +780,10 @@ mod tests {
 
     #[test]
     fn a_source_id_comes_from_the_name() {
-        let credential = Credential::from_seed(&seed());
-        let a = source_id(&credential, "photos").unwrap();
-        assert_eq!(a, source_id(&credential, "photos").unwrap());
-        assert_ne!(a, source_id(&credential, "Photos").unwrap());
-        assert!(source_id(&credential, "").is_none());
+        let a = source_id("photos").unwrap();
+        assert_eq!(a, source_id("photos").unwrap());
+        assert_ne!(a, source_id("Photos").unwrap());
+        assert!(source_id("").is_none());
     }
 
     #[test]
@@ -832,7 +829,7 @@ mod tests {
         let target = MemoryTarget::new();
         block_on(create_journal(&target, &mut TestRng::new(1))).unwrap();
         let credential = Credential::from_seed(&seed());
-        let source = source_id(&credential, "test").unwrap();
+        let source = source_id("test").unwrap();
         let big = data(1, 600_000);
         let mut connector =
             ListConnector::new(&[("docs/a.bin", &big), ("docs/b.txt", b"a plain text")]);
@@ -977,7 +974,7 @@ mod tests {
     #[test]
     fn another_source_has_its_own_journal() {
         let (target, credential, source) = setup();
-        let other = source_id(&credential, "other").unwrap();
+        let other = source_id("other").unwrap();
         run_default(
             &target,
             &credential,

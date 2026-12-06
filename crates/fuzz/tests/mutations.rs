@@ -112,7 +112,7 @@ fn every_check_has_a_test_and_seeds() {
 fn the_packs_of_the_seeds_are_the_packs_of_the_vectors() {
     // The checks make the sealed pack and the pack with `none` byte for byte from their
     // parts. The vectors were made with other software, so this shows that the seeds are real
-    // and not our own invention. They are interim vectors (see `seeds.rs`).
+    // and not our own invention.
     assert_eq!(a8_pack_from_seed(), unhex(A8_PACK));
     assert_eq!(none_pack_from_seed(), unhex(NONE_PACK));
 }

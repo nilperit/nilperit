@@ -10,7 +10,7 @@ use nilperit_format::{LockFile, SourceId};
 use nilperit_reader::Vault;
 use nilperit_reader::layout::LOCK_PATH;
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::{Credential, source_id};
+use nilperit_writer::source_id;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -25,7 +25,7 @@ fn restored(made: &Made, name: &str) -> BTreeMap<Vec<u8>, Vec<u8>> {
     .unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let snapshots = block_on(vault.read_snapshots()).unwrap();
-    let source: SourceId = source_id(&Credential::from_seed(&made.seed), name).unwrap();
+    let source: SourceId = source_id(name).unwrap();
     let Some(head) = snapshots.head(&source) else {
         return BTreeMap::new();
     };

@@ -7,9 +7,7 @@ use core::convert::Infallible;
 use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
-use nilperit_crypto::{
-    AeadKey, DedupKey, ReadKey, RootSeed, WriterKey, config_mac, encrypt, seal_pack_key,
-};
+use nilperit_crypto::{AeadKey, ReadKey, RootSeed, WriterKey, config_mac, encrypt, seal_pack_key};
 use nilperit_format::pack::{CipherSuite, FOOTER_SIZE, HASH_BLAKE3, check_value};
 use nilperit_format::{
     ChunkingProfile, Compression, DeltaEntry, Footer, Header, KeyClass, ObjectId, ObjectTable,
@@ -105,7 +103,6 @@ impl TestObject {
 pub struct TestKeys {
     pub writer: WriterKey,
     pub read: ReadKey,
-    pub dedup: DedupKey,
 }
 
 impl TestKeys {
@@ -113,7 +110,6 @@ impl TestKeys {
         Self {
             writer: WriterKey::from_bytes([seed; 32]),
             read: ReadKey::from_seed([seed.wrapping_add(1); 32]),
-            dedup: DedupKey::from_bytes([seed.wrapping_add(2); 32]),
         }
     }
 
@@ -122,7 +118,6 @@ impl TestKeys {
         Self {
             writer: seed.writer_key(),
             read: seed.read_key(),
-            dedup: seed.dedup_key(),
         }
     }
 
@@ -130,7 +125,6 @@ impl TestKeys {
         nilperit_crypto::Keys::new(
             WriterKey::from_bytes(*self.writer.as_bytes()),
             ReadKey::from_seed(*self.read.as_bytes()),
-            &self.dedup,
         )
     }
 }
@@ -149,7 +143,6 @@ pub fn build_pack_with(
     objects: &[TestObject],
 ) -> (Vec<u8>, Vec<ObjectId>) {
     let mut rng = TestRng(1);
-    let domains = keys.dedup.domain_keys();
     let sealed = suite == CipherSuite::Sealed;
     let any_r = sealed && objects.iter().any(|o| o.key_class == KeyClass::R);
 
@@ -166,7 +159,10 @@ pub fn build_pack_with(
     let mut entries = Vec::new();
     let mut ids = Vec::new();
     for object in objects {
-        let real_id = ObjectId::from_bytes(domains.object_id(object.object_type, &object.stored));
+        let real_id = ObjectId::from_bytes(nilperit_format::hash::object_id(
+            object.object_type,
+            &object.stored,
+        ));
         ids.push(real_id);
         let id = object.claim_id.unwrap_or(real_id);
         let compressed = match object.compression {
@@ -295,8 +291,7 @@ pub fn vault_with(
 }
 
 /// Opens a journal (the cipher suite `none`) in memory, with the given packs and extra files.
-/// The keys are still those of `test_seed()`: until step 2 of the roadmap the reader needs the
-/// dedup key for the object IDs. The config of the journal has no key.
+/// The reader needs no key for a journal.
 pub fn journal_with(
     packs: &[&[u8]],
     files: &[(alloc::string::String, Vec<u8>)],
@@ -325,11 +320,7 @@ pub fn node_vault_with(
     files: &[(alloc::string::String, Vec<u8>)],
 ) -> crate::Vault<crate::MemoryTarget> {
     let seed = test_seed();
-    let keys = nilperit_crypto::Keys::for_node(
-        seed.writer_key(),
-        seed.read_key().public_key(),
-        &seed.dedup_key(),
-    );
+    let keys = nilperit_crypto::Keys::for_node(seed.writer_key(), seed.read_key().public_key());
     block_on(crate::Vault::open(target_with(packs, files), keys)).unwrap()
 }
 
@@ -396,12 +387,7 @@ pub fn snapshot_entry(header: &SnapshotHeader) -> (alloc::string::String, Vec<u8
 /// A delta entry as a pack object (type 5, W, not compressed), and its object ID.
 pub fn entry_object(entry: &DeltaEntry) -> (TestObject, ObjectId) {
     let stored = entry.encode().unwrap();
-    let id = ObjectId::from_bytes(
-        TestKeys::from_seed(&test_seed())
-            .dedup
-            .domain_keys()
-            .object_id(5, &stored),
-    );
+    let id = ObjectId::from_bytes(nilperit_format::hash::object_id(5, &stored));
     (
         TestObject::new(5, KeyClass::W, Compression::None, &stored),
         id,
@@ -414,12 +400,7 @@ pub fn typed_object(
     key_class: KeyClass,
     stored: &[u8],
 ) -> (TestObject, ObjectId) {
-    let id = ObjectId::from_bytes(
-        TestKeys::from_seed(&test_seed())
-            .dedup
-            .domain_keys()
-            .object_id(object_type, stored),
-    );
+    let id = ObjectId::from_bytes(nilperit_format::hash::object_id(object_type, stored));
     let compression = if key_class == KeyClass::R {
         Compression::Deflate
     } else {

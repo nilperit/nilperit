@@ -8,7 +8,7 @@ use nilperit_format::SourceId;
 use nilperit_reader::Vault;
 use nilperit_reader::layout::pack_path;
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::{Credential, source_id};
+use nilperit_writer::source_id;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
@@ -31,8 +31,8 @@ fn ls(made: &Made, dir: &TempDir, extra: &[&str], input: &str) -> common::Outcom
     nilperit_with_input(&args, &env(dir), input)
 }
 
-fn id_of(made: &Made, name: &str) -> SourceId {
-    source_id(&Credential::from_seed(&made.seed), name).unwrap()
+fn id_of(_made: &Made, name: &str) -> SourceId {
+    source_id(name).unwrap()
 }
 
 /// Sets the modification time of a file to a time in seconds since 1970.

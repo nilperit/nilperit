@@ -3,7 +3,7 @@
 //! The keys are those of the test vector A.8 of format.md (the pack). So the objects of
 //! that pack are valid input, and the seeds are real.
 
-use nilperit_crypto::{DedupKey, Keys, ReadKey, WriterKey};
+use nilperit_crypto::{Keys, ReadKey, WriterKey};
 use rand_core::{TryCryptoRng, TryRng};
 use std::convert::Infallible;
 use std::future::Future;
@@ -15,14 +15,9 @@ pub fn writer_key() -> WriterKey {
     WriterKey::from_bytes(std::array::from_fn(|i| 0x20 + i as u8))
 }
 
-/// The dedup key of A.2.1: the 32 bytes `00 01 ... 1f`.
-pub fn dedup_key() -> DedupKey {
-    DedupKey::from_bytes(std::array::from_fn(|i| i as u8))
-}
-
 /// The keys of a reader. The read key is not part of a vector.
 pub fn keys() -> Keys {
-    Keys::new(writer_key(), ReadKey::from_seed([9; 32]), &dedup_key())
+    Keys::new(writer_key(), ReadKey::from_seed([9; 32]))
 }
 
 /// A "random" number generator that always gives the same byte. It makes the nonces of
@@ -59,6 +54,8 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 
 /// Bytes from hexadecimal text.
 pub fn unhex(text: &str) -> Vec<u8> {
+    // A vector file ends with a line break.
+    let text = text.trim();
     (0..text.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hexadecimal text"))

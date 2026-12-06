@@ -159,7 +159,7 @@ fn a_source_goes_into_a_vault_on_disk_and_comes_back() {
 
     block_on(create_vault(&target, &seed, &mut rng)).unwrap();
     let credential = Credential::from_seed(&seed);
-    let source = source_id(&credential, "test").unwrap();
+    let source = source_id("test").unwrap();
 
     let big = bytes(1, 700_000);
     let sync_once = |files: Vec<(String, Vec<u8>)>, rng: &mut TestRng| {
@@ -238,7 +238,7 @@ fn files_that_are_not_part_of_the_vault_do_not_disturb_it() {
     let mut rng = TestRng(2);
     block_on(create_vault(&target, &seed, &mut rng)).unwrap();
     let credential = Credential::from_seed(&seed);
-    let source = source_id(&credential, "test").unwrap();
+    let source = source_id("test").unwrap();
 
     // A temporary file that a crash left, and a file of another program.
     fs::create_dir_all(dir.0.join("vault/packs/ab")).unwrap();
@@ -274,7 +274,7 @@ fn a_damaged_pack_on_disk_is_skipped_and_the_rest_stays_readable() {
     let mut rng = TestRng(3);
     block_on(create_vault(&target, &seed, &mut rng)).unwrap();
     let credential = Credential::from_seed(&seed);
-    let source = source_id(&credential, "test").unwrap();
+    let source = source_id("test").unwrap();
     let options = SyncOptions {
         commit_size: 1,
         pack_size: 1,

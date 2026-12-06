@@ -17,7 +17,7 @@
 //! without this the fuzzer would never get past the tag to the code behind it. The code of
 //! the program is not changed for this: the checks call the same functions as the program.
 
-use crate::fixtures::{FixedRng, block_on, dedup_key, keys, writer_key};
+use crate::fixtures::{FixedRng, block_on, keys, writer_key};
 use nilperit_crypto::{ReadKey, ReadPublicKey, decrypt, encrypt, open_seal};
 use nilperit_format::pack::{
     CHECK_VALUE_SIZE, CipherSuite, FOOTER_SIZE, MAX_HEADER_SIZE, check_value,
@@ -336,11 +336,10 @@ pub fn pack_with_object(data: &[u8]) {
         (packed.len() == unpacked_size).then(|| packed.to_vec())
     };
     // The ID of the good bytes, or an ID that nothing has.
-    let id = ObjectId::from_bytes(
-        dedup_key()
-            .domain_keys()
-            .object_id(object_type, expected.as_deref().unwrap_or(b"no such bytes")),
-    );
+    let id = ObjectId::from_bytes(nilperit_format::hash::object_id(
+        object_type,
+        expected.as_deref().unwrap_or(b"no such bytes"),
+    ));
 
     // The same object in a sealed pack (the bytes of the fuzzer, encrypted with the key of a W
     // object) and in a pack with `none` (the bytes of the fuzzer as they are).

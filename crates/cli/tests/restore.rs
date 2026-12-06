@@ -124,7 +124,7 @@ impl Connector for Items {
 /// Puts items with these native IDs in a vault, as a source with this name.
 fn sync_items(made: &Made, name: &str, items: Vec<(&[u8], &[u8])>) -> SourceId {
     let credential = Credential::from_seed(&made.seed);
-    let source = source_id(&credential, name).unwrap();
+    let source = source_id(name).unwrap();
     let target = FsTarget::new(&made.vault);
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
     let lock = block_on(WriterLock::acquire(

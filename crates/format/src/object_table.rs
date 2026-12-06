@@ -295,10 +295,10 @@ mod tests {
     use super::*;
     use crate::pack::tests::{PACK_HEX, PACK_NONE_HEX, unhex};
 
-    // The plaintext of the object table of the sealed pack in `pack::tests` (109 bytes).
-    const TABLE_HEX: &str = "a30003010102a1018287582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e016152183e182f676465666c61746505875820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e026157186d187a646e6f6e651852";
-    // The plaintext of the object table of the pack with `none` (104 bytes, entries of 6 items).
-    const TABLE_NONE_HEX: &str = "a30003010102a1018286582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e01181f07676465666c61746505865820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e0218261852646e6f6e651852";
+    // The plaintext of the object table of the sealed pack of A.8 (109 bytes).
+    const TABLE_HEX: &str = "a30003010102a10182875820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc985631016152183e182f676465666c61746505875820844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed1026157186d187a646e6f6e651852";
+    // The plaintext of the object table of the pack of A.12 (104 bytes, entries of 6 items).
+    const TABLE_NONE_HEX: &str = "a30003010102a10182865820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc98563101181f07676465666c61746505865820844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed10218261852646e6f6e651852";
 
     const SEALED: CipherSuite = CipherSuite::Sealed;
     const NONE: CipherSuite = CipherSuite::None;
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(chunk.compression, Compression::Deflate);
         assert_eq!(
             chunk.object_id.to_string(),
-            "09c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e"
+            "eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc985631"
         );
 
         let content = &table.entries[1];
@@ -375,7 +375,7 @@ mod tests {
 
         // The table fits into the pack of the vector: header 62, trailer at 231, seal of 4 bytes.
         table.validate(62, 231, 4, SEALED).unwrap();
-        assert_eq!(unhex(PACK_HEX).len(), 412);
+        assert_eq!(unhex(PACK_HEX.trim()).len(), 412);
     }
 
     #[test]
@@ -396,7 +396,7 @@ mod tests {
         // The pack of the vector: header 31, trailer at 120, no seal. A packed object can be
         // smaller than 40 bytes, because it has no nonce and no tag.
         table.validate(31, 120, 0, NONE).unwrap();
-        assert_eq!(unhex(PACK_NONE_HEX).len(), 280);
+        assert_eq!(unhex(PACK_NONE_HEX.trim()).len(), 280);
     }
 
     #[test]

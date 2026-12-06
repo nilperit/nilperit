@@ -152,12 +152,9 @@ mod tests {
         rng: &mut TestRng,
     ) -> ObjectId {
         let credential = Credential::from_seed(&seed());
-        let domains = credential.domains();
         let key_of = |native: &str| {
             ItemKey::from_bytes(
-                domains
-                    .item_key(SOURCE.as_bytes(), native.as_bytes())
-                    .unwrap(),
+                nilperit_format::hash::item_key(SOURCE.as_bytes(), native.as_bytes()).unwrap(),
             )
         };
         let mut builder = PackBuilder::new(&credential, PackClass::Data);
@@ -166,7 +163,7 @@ mod tests {
         for (native, data) in files {
             // Chunks, in order, then the content object that lists them.
             let mut chunk_ids = Vec::new();
-            let mut hasher = domains.content_hasher();
+            let mut hasher = nilperit_format::ContentHasher::new();
             for chunk in ChunkReader::new(*data, Fixed::new(5).unwrap()) {
                 let chunk = chunk.unwrap();
                 hasher.update(&chunk);

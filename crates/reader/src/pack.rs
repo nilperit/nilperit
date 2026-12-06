@@ -282,7 +282,7 @@ impl Pack {
         if stored.len() != unpacked_size {
             return Err(ObjectReadError::SizeMismatch);
         }
-        let expected = keys.object_id(entry.object_type, &stored);
+        let expected = nilperit_format::hash::object_id(entry.object_type, &stored);
         if expected != *entry.object_id.as_bytes() {
             return Err(ObjectReadError::IdMismatch);
         }
@@ -331,13 +331,13 @@ mod tests {
     use nilperit_crypto::WriterKey;
     use nilperit_format::{Compression, KeyClass, PackClass};
 
-    // A sealed pack of 412 bytes with the objects of format.md A.8 and the header of the
-    // cipher suite. Its object IDs are keyed hashes of the earlier design, so it is an interim
-    // vector until step 2 of the roadmap adopts A.8. Made with other software. Its writer key
-    // is the 32 bytes `20 21 ... 3f`.
-    const PACK_HEX: &str = "894e504b0d0a1a0a32000000a401000200037822782d77696e672d64726166742d30362b7863686163686132302d706f6c79313330350466626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c6a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b581881144c0fd989adddcc5eedb6f47d37397b3cd35618ea3128751e7000000000000009d000000000000004e504b2d454e440a";
+    // The sealed pack of format.md A.8 (412 bytes), made with other software. Its writer key is
+    // the 32 bytes `20 21 ... 3f` (A.8.2). The seal in the vector is a placeholder.
+    const PACK_HEX: &str = include_str!("../../fuzz/vectors/a08_5_sealed_pack.hex");
+    // The pack with `none` of format.md A.12 (280 bytes).
+    const PACK_NONE_HEX: &str = include_str!("../../fuzz/vectors/a12_4_pack_none.hex");
     // The name of the pack.
-    const PACK_NAME: &str = "0184e46320cf3034edd3a0b3b3fe706e91d9af507517e678f6b84425bca3a348";
+    const PACK_NAME: &str = "3dbf401f49e2165df8cd99893459ede15da24f0861272bcf92044f34d4353ecf";
 
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -365,7 +365,6 @@ mod tests {
         nilperit_crypto::Keys::for_node(
             writer,
             nilperit_crypto::ReadKey::from_seed([9; 32]).public_key(),
-            &nilperit_crypto::DedupKey::from_bytes([0; 32]),
         )
     }
 
@@ -375,7 +374,7 @@ mod tests {
 
     #[test]
     fn opens_the_appendix_vector() {
-        let pack = open(unhex(PACK_HEX)).unwrap();
+        let pack = open(unhex(PACK_HEX.trim())).unwrap();
         assert_eq!(pack.name(), &name());
         assert_eq!(pack.header().class, PackClass::Data);
         assert_eq!(pack.header_len(), 62);
@@ -407,7 +406,7 @@ mod tests {
     fn rejects_a_pack_that_another_writer_key_opens() {
         let other = WriterKey::from_bytes([1; 32]);
         let result = block_on(Pack::open(
-            &target_with(unhex(PACK_HEX)),
+            &target_with(unhex(PACK_HEX.trim())),
             name(),
             Some(&with_writer(other)),
         ));
@@ -417,7 +416,7 @@ mod tests {
     #[test]
     fn rejects_a_pack_that_is_too_short() {
         for len in [0, 11, 23, 24, 62, 100, 387, 411] {
-            let mut bytes = unhex(PACK_HEX);
+            let mut bytes = unhex(PACK_HEX.trim());
             bytes.truncate(len);
             assert!(open(bytes).is_err(), "length {len}");
         }
@@ -428,7 +427,7 @@ mod tests {
         // The header (0..62), the trailer (231..388) and the footer (388..412).
         // The body (62..231) is not read here: the tags of the objects check it.
         // The seal (235..239) is not opened here either (see the next test).
-        let good = unhex(PACK_HEX);
+        let good = unhex(PACK_HEX.trim());
         for position in (0..62).chain(231..235).chain(239..412) {
             let mut bytes = good.clone();
             bytes[position] ^= 1;
@@ -439,7 +438,7 @@ mod tests {
     #[test]
     fn does_not_open_the_seal() {
         // A damaged seal must not stop a reader from reading the W objects.
-        let mut bytes = unhex(PACK_HEX);
+        let mut bytes = unhex(PACK_HEX.trim());
         bytes[235] ^= 1;
         let pack = open(bytes).unwrap();
         assert_eq!(pack.seal(), [0xdf, 0xad, 0xbe, 0xef]);
@@ -447,7 +446,7 @@ mod tests {
 
     #[test]
     fn does_not_read_the_body() {
-        let good = unhex(PACK_HEX);
+        let good = unhex(PACK_HEX.trim());
         let mut bytes = good.clone();
         bytes[100] ^= 1;
         assert!(open(bytes).is_ok());
@@ -455,7 +454,7 @@ mod tests {
 
     #[test]
     fn rejects_a_footer_that_points_outside_the_file() {
-        let mut bytes = unhex(PACK_HEX);
+        let mut bytes = unhex(PACK_HEX.trim());
         // The trailer offset (the first 8 bytes of the footer) goes beyond the file.
         bytes[388..396].copy_from_slice(&u64::MAX.to_le_bytes());
         assert!(matches!(open(bytes), Err(PackOpenError::Format(_))));
@@ -492,19 +491,18 @@ mod tests {
     // ---- Reading objects
 
     use crate::test_util::{TestKeys, TestObject, build_pack};
-    use nilperit_crypto::{DedupKey, Keys, ReadKey};
+    use nilperit_crypto::{Keys, ReadKey};
     use nilperit_format::ObjectId;
 
     // The object ID of the content object in A.8.3, and its 82 stored bytes.
-    const A8_CONTENT_ID: &str = "286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e";
-    const A8_CONTENT: &str = "a30002010102a40181582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e0205035820ba57c82d8e9d4648188e4ef7eac18ec0c841bd7f817d115e1ed84bc0c05cb20e0401";
-    const A8_CHUNK_ID: &str = "09c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e";
+    const A8_CONTENT_ID: &str = "844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed1";
+    const A8_CONTENT: &str = "a30002010102a401815820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc98563102050358204a78299d4c2faa8b13c997dccb26abdab9711c0c1c0a38ed991c0066fbbb81ac0401";
+    const A8_CHUNK_ID: &str = "eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc985631";
 
-    // The keys of A.8: dedup key `00 .. 1f`, writer key `20 .. 3f`. The read key
+    // The keys of A.8: the writer key `20 .. 3f`. The read key
     // is not part of the vector: its seal is a placeholder.
     fn a8_keys() -> Keys {
-        let dedup = DedupKey::from_bytes(core::array::from_fn(|i| i as u8));
-        Keys::new(writer(), ReadKey::from_seed([9; 32]), &dedup)
+        Keys::new(writer(), ReadKey::from_seed([9; 32]))
     }
 
     fn oid(hex: &str) -> ObjectId {
@@ -515,7 +513,7 @@ mod tests {
         pack: &Pack,
         target: &MemoryTarget,
         id: &ObjectId,
-        keys: &Keys,
+        keys: &dyn Keyring,
     ) -> Result<Vec<u8>, ObjectReadError> {
         // The tests ask for the type that the table gives, except for an object
         // that is not in the table.
@@ -530,7 +528,7 @@ mod tests {
 
     #[test]
     fn reads_the_w_object_of_the_appendix_vector() {
-        let target = target_with(unhex(PACK_HEX));
+        let target = target_with(unhex(PACK_HEX.trim()));
         let pack = block_on(Pack::open(&target, name(), Some(&a8_keys()))).unwrap();
         let stored = read(&pack, &target, &oid(A8_CONTENT_ID), &a8_keys()).unwrap();
         assert_eq!(stored, unhex(A8_CONTENT));
@@ -539,7 +537,7 @@ mod tests {
     #[test]
     fn the_appendix_vector_has_no_seal_that_opens() {
         // The chunk is an R object, and the seal of the vector is a placeholder.
-        let target = target_with(unhex(PACK_HEX));
+        let target = target_with(unhex(PACK_HEX.trim()));
         let pack = block_on(Pack::open(&target, name(), Some(&a8_keys()))).unwrap();
         let result = read(&pack, &target, &oid(A8_CHUNK_ID), &a8_keys());
         assert!(matches!(result, Err(ObjectReadError::Seal)));
@@ -547,7 +545,7 @@ mod tests {
 
     #[test]
     fn rejects_an_object_of_another_type_than_expected() {
-        let target = target_with(unhex(PACK_HEX));
+        let target = target_with(unhex(PACK_HEX.trim()));
         let pack = block_on(Pack::open(&target, name(), Some(&a8_keys()))).unwrap();
         // The content object has type 2.
         let result = block_on(pack.read_object(&target, &oid(A8_CONTENT_ID), 1, &a8_keys()));
@@ -556,7 +554,7 @@ mod tests {
 
     #[test]
     fn a_missing_object_is_not_in_the_pack() {
-        let target = target_with(unhex(PACK_HEX));
+        let target = target_with(unhex(PACK_HEX.trim()));
         let pack = block_on(Pack::open(&target, name(), Some(&a8_keys()))).unwrap();
         let result = read(&pack, &target, &ObjectId::from_bytes([0; 32]), &a8_keys());
         assert!(matches!(result, Err(ObjectReadError::NotInPack)));
@@ -564,7 +562,7 @@ mod tests {
 
     #[test]
     fn rejects_a_damaged_object_of_the_appendix_vector() {
-        let mut bytes = unhex(PACK_HEX);
+        let mut bytes = unhex(PACK_HEX.trim());
         // The content object is at 109..231. Change one byte of its ciphertext.
         bytes[150] ^= 1;
         let target = target_with(bytes);
@@ -618,7 +616,6 @@ mod tests {
         let wrong = Keys::new(
             WriterKey::from_bytes(*keys.writer.as_bytes()),
             ReadKey::from_seed([0xee; 32]),
-            &keys.dedup,
         );
         let result = read(&pack, &target, &ids[0], &wrong);
         assert!(matches!(result, Err(ObjectReadError::Seal)));
@@ -735,7 +732,6 @@ mod tests {
         let node = Keys::for_node(
             WriterKey::from_bytes(*keys.writer.as_bytes()),
             keys.read.public_key(),
-            &keys.dedup,
         );
         assert_eq!(read(&pack, &target, &ids[1], &node).unwrap(), b"structure");
         assert!(matches!(
@@ -793,14 +789,36 @@ mod tests {
         let node = Keys::for_node(
             WriterKey::from_bytes(*keys.writer.as_bytes()),
             keys.read.public_key(),
-            &keys.dedup,
         );
         assert_eq!(read(&pack, &target, &ids[0], &node).unwrap(), b"hello");
     }
 
     #[test]
+    fn the_pack_of_the_a12_vector_is_read_with_no_keys_at_all() {
+        // Format.md A.12: a pack with `none`. Nothing is secret, and no hash uses a key, so
+        // the reader needs no key to open it or to read an object.
+        let bytes = unhex(PACK_NONE_HEX.trim());
+        assert_eq!(
+            PackName::from_bytes(*blake3::hash(&bytes).as_bytes()).to_string(),
+            "6f2b163edc6db0a4ce5c552734ee030ffc4ddda452b88e0201e70eb3faa73161"
+        );
+        let (name, target) = plain_pack(bytes);
+        let pack = block_on(Pack::open(&target, name, None)).unwrap();
+        assert_eq!(pack.header().cipher_suite, CipherSuite::None);
+        let no_keys = crate::NoKeys;
+        let chunk = read(&pack, &target, &oid(A8_CHUNK_ID), &no_keys);
+        assert_eq!(chunk.unwrap(), b"hello");
+        let content = read(&pack, &target, &oid(A8_CONTENT_ID), &no_keys);
+        assert_eq!(content.unwrap(), unhex(A8_CONTENT));
+    }
+
+    #[test]
     fn a_sealed_pack_needs_the_writer_key_and_a_pack_with_none_does_not() {
-        let result = block_on(Pack::open(&target_with(unhex(PACK_HEX)), name(), None));
+        let result = block_on(Pack::open(
+            &target_with(unhex(PACK_HEX.trim())),
+            name(),
+            None,
+        ));
         assert!(matches!(result, Err(PackOpenError::NeedsWriterKey)));
         // A writer key that is given for a pack with `none` is not used.
         let keys = TestKeys::new(0x50);

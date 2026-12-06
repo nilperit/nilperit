@@ -51,7 +51,7 @@ pub fn run<R: CryptoRng>(
         .name
         .clone()
         .unwrap_or_else(|| folder.to_string_lossy().into_owned());
-    let source = source_id(&credential, &name).ok_or(CliError::EmptyName)?;
+    let source = source_id(&name).ok_or(CliError::EmptyName)?;
 
     let mut connector =
         FolderConnector::new(&folder)
