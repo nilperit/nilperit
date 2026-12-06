@@ -1,8 +1,12 @@
-//! The interface between a source and the sync engine.
+//! The item stream: the interface between a collector and the journal (ADR 0020).
 //!
-//! A connector knows how to get items out of a source (a folder, a mailbox). It
-//! does not know about chunks, packs or the vault. The sync engine does the rest
-//! (format.md section 5).
+//! The collector end of the stream, [`ItemStream`], gives the items of a source: their bytes and
+//! their metadata. It does not know about chunks, packs or stores. The journal (the sync engine)
+//! does the rest (format.md section 5). The journal sends an [`Acknowledgement`] back after each
+//! commit, so that a collector that keeps state moves it only when the data is safe.
+//!
+//! In this step the stream runs inside one process, as a trait. The wire format for a network
+//! comes later (`docs/pre-v1.md`).
 
 use std::fmt;
 use std::io::{self, Read};
@@ -19,7 +23,7 @@ use std::io::{self, Read};
 /// moment (a disk that is not mounted) does not delete anything.
 pub type OpenContent = Box<dyn FnOnce() -> io::Result<Box<dyn Read>>>;
 
-/// One item of a source, as the connector reports it.
+/// One item of a source, as the collector reports it.
 ///
 /// The fields are those of an item record (format.md 5.4).
 pub struct SourceItem {
@@ -46,7 +50,7 @@ pub struct SourceItem {
     pub contents: Vec<OpenContent>,
 }
 
-/// What a connector reports for one run.
+/// What a collector reports for one run.
 pub struct Changes {
     /// `true` when `items` is every item that the source has. The engine then
     /// finds the deleted items itself: they are the items of the vault that are
@@ -63,15 +67,16 @@ pub struct Changes {
     pub cursor: Option<Vec<u8>>,
 }
 
-/// A connector could not get the changes of its source.
+/// The item stream failed.
 #[derive(Debug)]
-pub enum ConnectorError {
-    /// The source cannot be reached or does not answer. The text says why. It MUST
-    /// NOT contain file names, titles, keys or content (AGENTS.md).
+pub enum StreamError {
+    /// The source cannot be reached or does not answer, or the collector cannot take an
+    /// acknowledgement. The text says why. It MUST NOT contain file names, titles, keys or
+    /// content (AGENTS.md).
     Failed(String),
 }
 
-impl fmt::Display for ConnectorError {
+impl fmt::Display for StreamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Failed(why) => write!(f, "the source failed: {why}"),
@@ -79,15 +84,43 @@ impl fmt::Display for ConnectorError {
     }
 }
 
-impl std::error::Error for ConnectorError {}
+impl std::error::Error for StreamError {}
 
-/// A source that the engine can synchronize.
+/// What the journal tells a collector after a commit (ADR 0020): the data of the stream up to
+/// this point is committed. The collector may keep state about it, and nothing more.
+///
+/// The journal sends one after every commit of a run, and one at the end of a run that had
+/// nothing to commit. A run that stops with an error sends none after the error: what the
+/// collector last heard is what the journal holds. A collector never moves its own position
+/// ahead of an acknowledgement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Acknowledgement {
+    /// The sequence number of the journal entry that holds this state: the head of the journal
+    /// chain after the commit. It is 0 when the journal chain of the source is empty.
+    pub sequence: u64,
+    /// The connector cursor that the journal holds now (format.md 5.5.5.1). A commit in the
+    /// middle of a run holds the cursor of the commit before it, and the last commit holds the
+    /// new cursor. `None` when the source has no cursor.
+    pub cursor: Option<Vec<u8>>,
+    /// Whether this ends the run: every item of the run is committed, and `cursor` is the cursor
+    /// that the collector gave.
+    pub last: bool,
+}
+
+/// The collector end of an item stream: what the journal pulls from.
 #[allow(async_fn_in_trait)]
-pub trait Connector {
+pub trait ItemStream {
     /// Reports what the source has, or what changed since `cursor`.
     ///
     /// `cursor` is the cursor of the last committed run, or `None` for the first
-    /// run. A connector that cannot use a cursor ignores it and reports a complete
+    /// run. A collector that cannot use a cursor ignores it and reports a complete
     /// list.
-    async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, ConnectorError>;
+    async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, StreamError>;
+
+    /// Hears that the journal has committed (see [`Acknowledgement`]). A collector that keeps no
+    /// state has nothing to do, and this is the default.
+    async fn acknowledge(&mut self, acknowledgement: &Acknowledgement) -> Result<(), StreamError> {
+        let _ = acknowledgement;
+        Ok(())
+    }
 }

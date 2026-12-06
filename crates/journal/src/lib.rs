@@ -7,7 +7,7 @@
 
 pub mod chunking;
 pub mod commit;
-pub mod connector;
+pub mod item_stream;
 pub mod journal_init;
 pub mod lock;
 pub mod pack_builder;
@@ -18,7 +18,7 @@ pub mod target;
 mod test_util;
 
 pub use commit::{CommitError, commit, plain_header_file};
-pub use connector::{Changes, Connector, ConnectorError, OpenContent, SourceItem};
+pub use item_stream::{Acknowledgement, Changes, ItemStream, OpenContent, SourceItem, StreamError};
 pub use journal_init::{InitError, check_empty, create_journal, create_store};
 pub use lock::{LockError, WriterLock};
 pub use pack_builder::{BuildError, BuiltPack, PackBuilder, PackCipher, Plain};

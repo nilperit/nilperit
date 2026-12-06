@@ -1,6 +1,6 @@
 //! The sync engine: one run of a source into a journal.
 //!
-//! A run reads the state of the source from the journal chain, asks the connector what
+//! A run reads the state of the source from the journal chain, asks the collector what
 //! the source has, writes what the journal does not have yet, and commits. A journal has no
 //! key (ADR 0021). The run finds out what the journal already holds from the journal chain
 //! and from the object tables of the packs.
@@ -10,7 +10,7 @@
 
 use crate::chunking::{CHUNKING_PROFILE_DEFAULT, ChunkReader, ChunkerError, Fixed};
 use crate::commit::{CommitError, commit, plain_header_file};
-use crate::connector::{Changes, Connector, ConnectorError, SourceItem};
+use crate::item_stream::{Acknowledgement, Changes, ItemStream, SourceItem, StreamError};
 use crate::lock::{LockError, WriterLock};
 use crate::pack_builder::{BuildError, BuiltPack, PackBuilder};
 use crate::progress::{Counts, Progress};
@@ -67,7 +67,7 @@ impl Default for SyncOptions {
 /// An item that the engine could not read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailedItem {
-    /// The native ID of the item. It is the connector's name for the item, so
+    /// The native ID of the item. It is the collector's name for the item, so
     /// a caller must show it only as direct output to the person (AGENTS.md).
     pub native_id: Vec<u8>,
     /// What kind of failure it was. The engine keeps no more than that: the text
@@ -110,8 +110,9 @@ pub enum SyncError {
     Target(TargetError),
     /// The journal cannot be replayed.
     Journal(JournalError),
-    /// The connector failed.
-    Connector(ConnectorError),
+    /// The item stream failed: the collector could not give the changes, or it could not take
+    /// an acknowledgement.
+    Stream(StreamError),
     /// The chunking profile is not in the store config, or this writer cannot use it.
     ChunkingProfile(u32, Option<ChunkerError>),
     /// A pack cannot be built.
@@ -134,7 +135,7 @@ impl fmt::Display for SyncError {
             Self::Store(e) => write!(f, "the vault cannot be opened: {e}"),
             Self::Target(e) => e.fmt(f),
             Self::Journal(e) => write!(f, "the journal cannot be read: {e}"),
-            Self::Connector(e) => e.fmt(f),
+            Self::Stream(e) => e.fmt(f),
             Self::ChunkingProfile(id, None) => {
                 write!(f, "chunking profile {id} is not in the store config")
             }
@@ -167,7 +168,7 @@ from! {
     StoreError => Store,
     TargetError => Target,
     JournalError => Journal,
-    ConnectorError => Connector,
+    StreamError => Stream,
     BuildError => Build,
     CommitError => Commit,
     LockError => Lock,
@@ -203,15 +204,15 @@ struct Prepared {
 ///
 /// The run does not delete anything, and it does not change a stored file: it only
 /// adds packs, snapshot headers and the heartbeat of the lock.
-pub async fn sync<T: WriteTarget, C: Connector, R: CryptoRng>(
+pub async fn sync<T: WriteTarget, C: ItemStream, R: CryptoRng>(
     lock: &WriterLock<'_, T>,
     source: SourceId,
-    connector: &mut C,
+    stream: &mut C,
     options: &SyncOptions,
     clock: impl Fn() -> i64,
     rng: &mut R,
 ) -> Result<SyncReport, SyncError> {
-    sync_with_progress(lock, source, connector, options, clock, rng, &mut |_| {}).await
+    sync_with_progress(lock, source, stream, options, clock, rng, &mut |_| {}).await
 }
 
 /// Runs a source into the vault, and tells `progress` what the run is doing. The same
@@ -222,10 +223,10 @@ pub async fn sync<T: WriteTarget, C: Connector, R: CryptoRng>(
 // A function with the callback as the eighth argument is clearer than a struct that
 // only holds the arguments of this one function.
 #[allow(clippy::too_many_arguments)]
-pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
+pub async fn sync_with_progress<T: WriteTarget, C: ItemStream, R: CryptoRng>(
     lock: &WriterLock<'_, T>,
     source: SourceId,
-    connector: &mut C,
+    stream: &mut C,
     options: &SyncOptions,
     clock: impl Fn() -> i64,
     rng: &mut R,
@@ -277,7 +278,7 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
         items,
         deleted,
         cursor,
-    } = connector.changes(start_cursor.as_deref()).await?;
+    } = stream.changes(start_cursor.as_deref()).await?;
 
     let bytes_total = items
         .iter()
@@ -359,9 +360,10 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
         }
         session.item_finished(hint);
         if session.commit_due() {
-            session
+            let acknowledgement = session
                 .commit(Vec::new(), session.stored_cursor.clone())
                 .await?;
+            stream.acknowledge(&acknowledgement).await?;
         }
     }
 
@@ -389,15 +391,34 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
     let keys_per_entry = (options.commit_entry_size / DELETED_KEY_ENTRY_SIZE).max(1);
     while gone.len() > keys_per_entry {
         let batch: Vec<ItemKey> = gone.drain(..keys_per_entry).collect();
-        session.commit(batch, session.stored_cursor.clone()).await?;
+        let acknowledgement = session.commit(batch, session.stored_cursor.clone()).await?;
+        stream.acknowledge(&acknowledgement).await?;
     }
 
     // The last commit. The first run always commits, so that the source exists in
     // the vault, also when it is empty.
     let cursor_changed = cursor != session.stored_cursor;
-    if session.head.is_none() || !session.pending.is_empty() || !gone.is_empty() || cursor_changed {
-        session.commit(gone, cursor).await?;
-    }
+    let acknowledgement = if session.head.is_none()
+        || !session.pending.is_empty()
+        || !gone.is_empty()
+        || cursor_changed
+    {
+        session.commit(gone, cursor).await?
+    } else {
+        // Nothing to commit: the journal holds the state of the collector already.
+        Acknowledgement {
+            sequence: session.head.map_or(0, |head| head.sequence),
+            cursor: session.stored_cursor.clone(),
+            last: false,
+        }
+    };
+    // The last acknowledgement ends the run.
+    stream
+        .acknowledge(&Acknowledgement {
+            last: true,
+            ..acknowledgement
+        })
+        .await?;
     Ok(session.report)
 }
 
@@ -605,11 +626,14 @@ impl<'a, T: WriteTarget, R: CryptoRng> Session<'a, T, R> {
     }
 
     /// Commits what the run has: the packs, a delta entry, and a snapshot header.
+    ///
+    /// It gives back the acknowledgement for the collector: the journal head and the cursor that
+    /// it holds now. The caller sends it, and marks the last one of the run.
     async fn commit(
         &mut self,
         mut deleted: Vec<ItemKey>,
         cursor: Option<Vec<u8>>,
-    ) -> Result<(), SyncError> {
+    ) -> Result<Acknowledgement, SyncError> {
         self.tell(true);
         let mut changed = std::mem::take(&mut self.pending);
         self.pending_entry_size = 0;
@@ -660,18 +684,22 @@ impl<'a, T: WriteTarget, R: CryptoRng> Session<'a, T, R> {
             sequence,
             snapshot: snapshot_id,
         });
-        self.stored_cursor = cursor;
+        self.stored_cursor = cursor.clone();
         self.report.commits += 1;
-        Ok(())
+        Ok(Acknowledgement {
+            sequence,
+            cursor,
+            last: false,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connector::{Changes, Connector, ConnectorError};
+    use crate::item_stream::{Changes, ItemStream, StreamError};
     use crate::journal_init::create_journal;
-    use crate::test_util::{Flaky, ListConnector, TestRng, block_on, read_state};
+    use crate::test_util::{Flaky, ListStream, TestRng, block_on, read_state};
     use nilperit_reader::layout::LOCK_PATH;
     use nilperit_reader::{MemoryTarget, Target};
 
@@ -690,13 +718,13 @@ mod tests {
     fn run<T: WriteTarget>(
         target: &T,
         source: SourceId,
-        connector: &mut impl Connector,
+        stream: &mut impl ItemStream,
         options: &SyncOptions,
         rng_seed: u64,
     ) -> Result<SyncReport, SyncError> {
         let mut rng = TestRng::new(rng_seed);
         let lock = block_on(WriterLock::acquire(target, NOW, STALE, &mut rng)).unwrap();
-        let report = block_on(sync(&lock, source, connector, options, || NOW, &mut rng));
+        let report = block_on(sync(&lock, source, stream, options, || NOW, &mut rng));
         let _ = block_on(lock.release());
         report
     }
@@ -704,9 +732,9 @@ mod tests {
     fn run_default(
         target: &MemoryTarget,
         source: SourceId,
-        connector: &mut impl Connector,
+        stream: &mut impl ItemStream,
     ) -> SyncReport {
-        run(target, source, connector, &SyncOptions::default(), 5).unwrap()
+        run(target, source, stream, &SyncOptions::default(), 5).unwrap()
     }
 
     /// Bytes that differ from every other `seed`, and are `length` long.
@@ -740,12 +768,12 @@ mod tests {
     fn the_first_run_writes_everything_and_the_reader_reads_it_back() {
         let (target, source) = setup();
         let big = data(1, 600_000); // three chunks
-        let mut connector = ListConnector::new(&[
+        let mut stream = ListStream::new(&[
             ("docs/a.bin", &big),
             ("docs/b.txt", b"short"),
             ("empty", b""),
         ]);
-        let report = run_default(&target, source, &mut connector);
+        let report = run_default(&target, source, &mut stream);
         assert_eq!(report.commits, 1);
         assert_eq!(
             (
@@ -779,9 +807,8 @@ mod tests {
         block_on(create_journal(&target, &mut TestRng::new(1))).unwrap();
         let source = source_id("test").unwrap();
         let big = data(1, 600_000);
-        let mut connector =
-            ListConnector::new(&[("docs/a.bin", &big), ("docs/b.txt", b"a plain text")]);
-        let report = run_default(&target, source, &mut connector);
+        let mut stream = ListStream::new(&[("docs/a.bin", &big), ("docs/b.txt", b"a plain text")]);
+        let report = run_default(&target, source, &mut stream);
         assert_eq!((report.commits, report.items_new), (1, 2));
 
         // Nothing is encrypted: the bytes of a small file are in a pack, and the file of the
@@ -806,9 +833,8 @@ mod tests {
             ]
         );
         // A second run adds a change, and the reader still reads the journal.
-        let mut connector =
-            ListConnector::new(&[("docs/a.bin", &big), ("docs/b.txt", b"another text")]);
-        let report = run_default(&target, source, &mut connector);
+        let mut stream = ListStream::new(&[("docs/a.bin", &big), ("docs/b.txt", b"another text")]);
+        let report = run_default(&target, source, &mut stream);
         assert_eq!((report.items_changed, report.items_unchanged), (1, 1));
         let state = read_state(&target, &source).unwrap();
         assert_eq!(state.sequence, 2);
@@ -820,10 +846,10 @@ mod tests {
         let (target, source) = setup();
         let big = data(2, 300_000);
         let items: &[(&str, &[u8])] = &[("a", &big), ("b", b"x")];
-        run_default(&target, source, &mut ListConnector::new(items));
+        run_default(&target, source, &mut ListStream::new(items));
         let before = store_listing(&target);
 
-        let report = run_default(&target, source, &mut ListConnector::new(items));
+        let report = run_default(&target, source, &mut ListStream::new(items));
         assert_eq!(report.commits, 0);
         assert_eq!(
             (
@@ -846,7 +872,7 @@ mod tests {
         run_default(
             &target,
             source,
-            &mut ListConnector::new(&[("a", &big), ("b", b"bee"), ("keep", b"kept")]),
+            &mut ListStream::new(&[("a", &big), ("b", b"bee"), ("keep", b"kept")]),
         );
 
         // `a` changes in its last chunk only, `b` is gone, `c` is new.
@@ -856,7 +882,7 @@ mod tests {
         let report = run_default(
             &target,
             source,
-            &mut ListConnector::new(&[("a", &changed), ("c", b"sea"), ("keep", b"kept")]),
+            &mut ListStream::new(&[("a", &changed), ("c", b"sea"), ("keep", b"kept")]),
         );
         assert_eq!(report.commits, 1);
         assert_eq!(
@@ -892,7 +918,7 @@ mod tests {
         let report = run_default(
             &target,
             source,
-            &mut ListConnector::new(&[("one", &big), ("two", &big), ("three", &big)]),
+            &mut ListStream::new(&[("one", &big), ("two", &big), ("three", &big)]),
         );
         // Two chunks of 256 KiB and 43 KiB, stored once for three items.
         assert_eq!(report.chunks_written, 2);
@@ -903,13 +929,13 @@ mod tests {
     #[test]
     fn an_empty_source_still_makes_the_source_exist() {
         let (target, source) = setup();
-        let report = run_default(&target, source, &mut ListConnector::new(&[]));
+        let report = run_default(&target, source, &mut ListStream::new(&[]));
         assert_eq!(report.commits, 1);
         let state = read_state(&target, &source).unwrap();
         assert_eq!(state.sequence, 1);
         assert!(state.files.is_empty());
         // The second run has nothing to write.
-        let report = run_default(&target, source, &mut ListConnector::new(&[]));
+        let report = run_default(&target, source, &mut ListStream::new(&[]));
         assert_eq!(report.commits, 0);
     }
 
@@ -919,9 +945,9 @@ mod tests {
         let other = source_id("other").unwrap();
         // Another seed for each run: the snapshot ID is random, and the pack has no randomness.
         let options = SyncOptions::default();
-        let mut first = ListConnector::new(&[("a", b"1")]);
+        let mut first = ListStream::new(&[("a", b"1")]);
         run(&target, source, &mut first, &options, 5).unwrap();
-        let mut second = ListConnector::new(&[("b", b"2"), ("c", b"3")]);
+        let mut second = ListStream::new(&[("b", b"2"), ("c", b"3")]);
         run(&target, other, &mut second, &options, 6).unwrap();
         let a = read_state(&target, &source).unwrap();
         let b = read_state(&target, &other).unwrap();
@@ -930,20 +956,20 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_with_a_cursor_reports_changes_and_deletions() {
+    fn a_collector_with_a_cursor_reports_changes_and_deletions() {
         let (target, source) = setup();
-        let mut connector = ListConnector::new(&[("a", b"first"), ("b", b"second")]);
-        connector.cursor = Some(vec![1]);
-        run_default(&target, source, &mut connector);
+        let mut stream = ListStream::new(&[("a", b"first"), ("b", b"second")]);
+        stream.cursor = Some(vec![1]);
+        run_default(&target, source, &mut stream);
 
         // The next run: `b` changed, `a` was deleted, nothing else is reported.
-        let mut connector = ListConnector::new(&[("b", b"second, changed")]);
-        connector.complete = false;
-        connector.deleted = vec!["a".into(), "never-there".into()];
-        connector.cursor = Some(vec![2]);
-        let report = run_default(&target, source, &mut connector);
-        // The connector got the cursor of the last commit.
-        assert_eq!(connector.received, [Some(vec![1])]);
+        let mut stream = ListStream::new(&[("b", b"second, changed")]);
+        stream.complete = false;
+        stream.deleted = vec!["a".into(), "never-there".into()];
+        stream.cursor = Some(vec![2]);
+        let report = run_default(&target, source, &mut stream);
+        // The stream got the cursor of the last commit.
+        assert_eq!(stream.received, [Some(vec![1])]);
         assert_eq!(
             (report.items_changed, report.items_deleted, report.items_new),
             (1, 1, 0)
@@ -960,15 +986,15 @@ mod tests {
     #[test]
     fn a_new_cursor_alone_is_a_commit() {
         let (target, source) = setup();
-        let mut connector = ListConnector::new(&[("a", b"x")]);
-        connector.cursor = Some(vec![1]);
-        run_default(&target, source, &mut connector);
-        connector.cursor = Some(vec![2]);
-        let report = run_default(&target, source, &mut connector);
+        let mut stream = ListStream::new(&[("a", b"x")]);
+        stream.cursor = Some(vec![1]);
+        run_default(&target, source, &mut stream);
+        stream.cursor = Some(vec![2]);
+        let report = run_default(&target, source, &mut stream);
         assert_eq!((report.commits, report.items_unchanged), (1, 1));
         assert_eq!(read_state(&target, &source).unwrap().cursor, Some(vec![2]));
         // The same cursor again: nothing to write.
-        assert_eq!(run_default(&target, source, &mut connector).commits, 0);
+        assert_eq!(run_default(&target, source, &mut stream).commits, 0);
     }
 
     #[test]
@@ -977,14 +1003,14 @@ mod tests {
         run_default(
             &target,
             source,
-            &mut ListConnector::new(&[("locked", b"old"), ("plain", b"p")]),
+            &mut ListStream::new(&[("locked", b"old"), ("plain", b"p")]),
         );
-        let mut connector = ListConnector::new(&[("plain", b"p changed"), ("new-locked", b"")]);
-        connector
+        let mut stream = ListStream::new(&[("plain", b"p changed"), ("new-locked", b"")]);
+        stream
             .items
             .push(("locked".into(), Err(io::ErrorKind::PermissionDenied)));
-        connector.items[1].1 = Err(io::ErrorKind::PermissionDenied);
-        let report = run_default(&target, source, &mut connector);
+        stream.items[1].1 = Err(io::ErrorKind::PermissionDenied);
+        let report = run_default(&target, source, &mut stream);
 
         assert_eq!(report.items_changed, 1);
         assert_eq!(report.items_deleted, 0);
@@ -1018,18 +1044,18 @@ mod tests {
         run_default(
             &target,
             source,
-            &mut ListConnector::new(&[("stays", b"s"), ("goes", b"g")]),
+            &mut ListStream::new(&[("stays", b"s"), ("goes", b"g")]),
         );
         // The source listed `goes`, but the file was deleted before it was read. A
         // file that the vault never had is dropped in the same way.
-        let mut connector = ListConnector::new(&[("stays", b"s")]);
-        connector
+        let mut stream = ListStream::new(&[("stays", b"s")]);
+        stream
             .items
             .push(("goes".into(), Err(io::ErrorKind::NotFound)));
-        connector
+        stream
             .items
             .push(("never-had".into(), Err(io::ErrorKind::NotFound)));
-        let report = run_default(&target, source, &mut connector);
+        let report = run_default(&target, source, &mut stream);
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         assert_eq!(
             (
@@ -1045,18 +1071,18 @@ mod tests {
 
     #[test]
     fn an_item_that_is_gone_does_not_delete_with_a_list_that_is_not_complete() {
-        // The connector names the deletions itself when the list is not complete.
+        // The stream names the deletions itself when the list is not complete.
         let (target, source) = setup();
-        let mut connector = ListConnector::new(&[("a", b"a")]);
-        connector.cursor = Some(vec![1]);
-        run_default(&target, source, &mut connector);
-        let mut connector = ListConnector::new(&[]);
-        connector.complete = false;
-        connector
+        let mut stream = ListStream::new(&[("a", b"a")]);
+        stream.cursor = Some(vec![1]);
+        run_default(&target, source, &mut stream);
+        let mut stream = ListStream::new(&[]);
+        stream.complete = false;
+        stream
             .items
             .push(("a".into(), Err(io::ErrorKind::NotFound)));
-        connector.cursor = Some(vec![2]);
-        let report = run_default(&target, source, &mut connector);
+        stream.cursor = Some(vec![2]);
+        let report = run_default(&target, source, &mut stream);
         assert_eq!((report.items_deleted, report.failed.len()), (0, 0));
         let state = read_state(&target, &source).unwrap();
         assert_eq!(state.files.len(), 1);
@@ -1065,8 +1091,8 @@ mod tests {
     #[test]
     fn an_item_that_occurs_twice_is_read_once_and_reported() {
         let (target, source) = setup();
-        let mut connector = ListConnector::new(&[("a", b"first"), ("a", b"second")]);
-        let report = run_default(&target, source, &mut connector);
+        let mut stream = ListStream::new(&[("a", b"first"), ("a", b"second")]);
+        let report = run_default(&target, source, &mut stream);
         assert_eq!(report.items_new, 1);
         assert_eq!(report.failed.len(), 1);
         let state = read_state(&target, &source).unwrap();
@@ -1077,7 +1103,7 @@ mod tests {
     fn run_with_progress(
         target: &MemoryTarget,
         source: SourceId,
-        connector: &mut impl Connector,
+        stream: &mut impl ItemStream,
         options: &SyncOptions,
     ) -> (SyncReport, Vec<Progress>) {
         let mut rng = TestRng::new(5);
@@ -1086,7 +1112,7 @@ mod tests {
         let report = block_on(sync_with_progress(
             &lock,
             source,
-            connector,
+            stream,
             options,
             || NOW,
             &mut rng,
@@ -1108,10 +1134,8 @@ mod tests {
     fn tells_the_steps_of_a_run_in_order() {
         let (target, source) = setup();
         let big = data(1, 600_000);
-        let mut connector =
-            ListConnector::new(&[("a", b"alpha"), ("big", &big), ("c", b"charlie")]);
-        let (_, first) =
-            run_with_progress(&target, source, &mut connector, &SyncOptions::default());
+        let mut stream = ListStream::new(&[("a", b"alpha"), ("big", &big), ("c", b"charlie")]);
+        let (_, first) = run_with_progress(&target, source, &mut stream, &SyncOptions::default());
         // The first run has no journal to read.
         assert_eq!(first[0], Progress::OpeningStore);
         assert_eq!(first[1], Progress::ReadingSource);
@@ -1129,8 +1153,7 @@ mod tests {
         assert!(matches!(first.last(), Some(Progress::Committing(_))));
 
         // The next run reads the journal.
-        let (_, second) =
-            run_with_progress(&target, source, &mut connector, &SyncOptions::default());
+        let (_, second) = run_with_progress(&target, source, &mut stream, &SyncOptions::default());
         assert_eq!(
             second[..3],
             [
@@ -1145,12 +1168,12 @@ mod tests {
     fn the_counts_only_grow_and_reach_the_total() {
         let (target, source) = setup();
         let big = data(2, 700_000);
-        let mut connector = ListConnector::new(&[("a", b"alpha"), ("big", &big)]);
-        connector
+        let mut stream = ListStream::new(&[("a", b"alpha"), ("big", &big)]);
+        stream
             .items
             .push(("broken".into(), Err(io::ErrorKind::PermissionDenied)));
         let (report, told) =
-            run_with_progress(&target, source, &mut connector, &SyncOptions::default());
+            run_with_progress(&target, source, &mut stream, &SyncOptions::default());
         assert_eq!(report.failed.len(), 1);
         let all: Vec<Counts> = told.iter().filter_map(counts).collect();
         for pair in all.windows(2) {
@@ -1170,8 +1193,8 @@ mod tests {
         let (target, source) = setup();
         // Four chunks of the default profile (256 KiB) and a little more.
         let big = data(3, 1_100_000);
-        let mut connector = ListConnector::new(&[("big", &big)]);
-        let (_, told) = run_with_progress(&target, source, &mut connector, &SyncOptions::default());
+        let mut stream = ListStream::new(&[("big", &big)]);
+        let (_, told) = run_with_progress(&target, source, &mut stream, &SyncOptions::default());
         let inside: Vec<u64> = told
             .iter()
             .filter_map(counts)
@@ -1184,17 +1207,17 @@ mod tests {
 
     #[test]
     fn the_total_of_bytes_is_unknown_when_one_item_has_no_size() {
-        struct NoSizes(ListConnector);
-        impl Connector for NoSizes {
-            async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, ConnectorError> {
+        struct NoSizes(ListStream);
+        impl ItemStream for NoSizes {
+            async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, StreamError> {
                 let mut changes = self.0.changes(cursor).await?;
                 changes.items[1].size = None;
                 Ok(changes)
             }
         }
         let (target, source) = setup();
-        let mut connector = NoSizes(ListConnector::new(&[("a", b"alpha"), ("b", b"bravo")]));
-        let (_, told) = run_with_progress(&target, source, &mut connector, &SyncOptions::default());
+        let mut stream = NoSizes(ListStream::new(&[("a", b"alpha"), ("b", b"bravo")]));
+        let (_, told) = run_with_progress(&target, source, &mut stream, &SyncOptions::default());
         assert!(
             told.iter()
                 .filter_map(counts)
@@ -1210,8 +1233,8 @@ mod tests {
             pack_size: 1,
             ..SyncOptions::default()
         };
-        let mut connector = ListConnector::new(&[("a", b"alpha"), ("b", b"bravo")]);
-        let (report, told) = run_with_progress(&target, source, &mut connector, &options);
+        let mut stream = ListStream::new(&[("a", b"alpha"), ("b", b"bravo")]);
+        let (report, told) = run_with_progress(&target, source, &mut stream, &options);
         let commits = told
             .iter()
             .filter(|p| matches!(p, Progress::Committing(_)))
@@ -1223,8 +1246,8 @@ mod tests {
     #[test]
     fn an_item_without_a_native_id_stops_the_run() {
         let (target, source) = setup();
-        let mut connector = ListConnector::new(&[("", b"x")]);
-        let result = run(&target, source, &mut connector, &SyncOptions::default(), 5);
+        let mut stream = ListStream::new(&[("", b"x")]);
+        let result = run(&target, source, &mut stream, &SyncOptions::default(), 5);
         assert!(matches!(result, Err(SyncError::EmptyNativeId)));
         assert!(read_state(&target, &source).is_none());
     }
@@ -1236,24 +1259,24 @@ mod tests {
             chunking_profile: 99,
             ..SyncOptions::default()
         };
-        let mut connector = ListConnector::new(&[("a", b"x")]);
-        let result = run(&target, source, &mut connector, &options, 5);
+        let mut stream = ListStream::new(&[("a", b"x")]);
+        let result = run(&target, source, &mut stream, &options, 5);
         assert!(matches!(result, Err(SyncError::ChunkingProfile(99, None))));
         // The large chunking profile is in a new vault.
         let options = SyncOptions {
             chunking_profile: 2,
             ..SyncOptions::default()
         };
-        let report = run(&target, source, &mut connector, &options, 5).unwrap();
+        let report = run(&target, source, &mut stream, &options, 5).unwrap();
         assert_eq!(report.items_new, 1);
     }
 
     /// The failure of a source stops the run before anything is written.
     struct Broken;
 
-    impl Connector for Broken {
-        async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, ConnectorError> {
-            Err(ConnectorError::Failed("the source is down".into()))
+    impl ItemStream for Broken {
+        async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, StreamError> {
+            Err(StreamError::Failed("the source is down".into()))
         }
     }
 
@@ -1262,7 +1285,7 @@ mod tests {
         let (target, source) = setup();
         let before = store_listing(&target);
         let result = run(&target, source, &mut Broken, &SyncOptions::default(), 5);
-        assert!(matches!(result, Err(SyncError::Connector(_))));
+        assert!(matches!(result, Err(SyncError::Stream(_))));
         assert_eq!(store_listing(&target), before);
     }
 
@@ -1276,14 +1299,14 @@ mod tests {
             .iter()
             .map(|(n, d)| (n.as_str(), d.as_slice()))
             .collect();
-        let mut connector = ListConnector::new(&list);
-        connector.cursor = Some(vec![9]);
+        let mut stream = ListStream::new(&list);
+        stream.cursor = Some(vec![9]);
         let options = SyncOptions {
             commit_size: 1,
             pack_size: 100_000,
             ..SyncOptions::default()
         };
-        let report = run(&target, source, &mut connector, &options, 5).unwrap();
+        let report = run(&target, source, &mut stream, &options, 5).unwrap();
         // One commit for each item, and the last one carries the cursor.
         assert_eq!(report.commits, 5);
         let state = read_state(&target, &source).unwrap();
@@ -1292,19 +1315,240 @@ mod tests {
         assert_eq!(state.files.len(), 4);
     }
 
+    fn ack(sequence: u64, cursor: Option<u8>, last: bool) -> Acknowledgement {
+        Acknowledgement {
+            sequence,
+            cursor: cursor.map(|c| vec![c]),
+            last,
+        }
+    }
+
+    #[test]
+    fn the_journal_acknowledges_every_commit_and_the_last_one_ends_the_run() {
+        let (target, source) = setup();
+        let items: Vec<(String, Vec<u8>)> = (0..4)
+            .map(|i| (format!("file-{i}"), data(10 + i, 300_000)))
+            .collect();
+        let list: Vec<(&str, &[u8])> = items
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        let mut stream = ListStream::new(&list);
+        stream.cursor = Some(vec![9]);
+        let options = SyncOptions {
+            commit_size: 1,
+            pack_size: 100_000,
+            ..SyncOptions::default()
+        };
+        run(&target, source, &mut stream, &options, 5).unwrap();
+        // A commit in the middle holds the cursor of the commit before it (none yet), and the
+        // last commit holds the new cursor.
+        assert_eq!(
+            stream.acknowledged,
+            [
+                ack(1, None, false),
+                ack(2, None, false),
+                ack(3, None, false),
+                ack(4, None, false),
+                ack(5, Some(9), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_with_nothing_to_commit_acknowledges_what_the_journal_holds() {
+        let (target, source) = setup();
+        let mut first = ListStream::new(&[("a", b"1")]);
+        first.cursor = Some(vec![4]);
+        run_default(&target, source, &mut first);
+        assert_eq!(first.acknowledged, [ack(1, Some(4), true)]);
+        // The same items and the same cursor: no commit, and one acknowledgement.
+        let mut second = ListStream::new(&[("a", b"1")]);
+        second.cursor = Some(vec![4]);
+        let report = run_default(&target, source, &mut second);
+        assert_eq!(report.commits, 0);
+        assert_eq!(second.acknowledged, [ack(1, Some(4), true)]);
+    }
+
+    #[test]
+    fn an_acknowledgement_that_the_collector_cannot_take_is_an_error_after_the_commit() {
+        struct Refusing(ListStream);
+        impl ItemStream for Refusing {
+            async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, StreamError> {
+                self.0.changes(cursor).await
+            }
+            async fn acknowledge(&mut self, _: &Acknowledgement) -> Result<(), StreamError> {
+                Err(StreamError::Failed("the mirror is full".into()))
+            }
+        }
+        let (target, source) = setup();
+        let mut stream = Refusing(ListStream::new(&[("a", b"data")]));
+        let result = run(&target, source, &mut stream, &SyncOptions::default(), 5);
+        assert!(matches!(result, Err(SyncError::Stream(_))));
+        // The data is committed anyway: the acknowledgement comes after the commit.
+        let state = read_state(&target, &source).unwrap();
+        assert_eq!(state.files, [("a".to_string(), b"data".to_vec())]);
+    }
+
+    /// A collector with a log of events, as a mailbox has a history. The cursor is the position
+    /// in the log, and the collector keeps the position of the last acknowledgement.
+    struct Logged {
+        events: Vec<(String, Vec<u8>)>,
+        /// The position that the collector may consider safe: it moves only on an acknowledgement.
+        safe: u8,
+        /// Every cursor that the journal gave to `changes`.
+        asked: Vec<Option<Vec<u8>>>,
+    }
+
+    impl ItemStream for Logged {
+        async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, StreamError> {
+            self.asked.push(cursor.map(<[u8]>::to_vec));
+            let from = cursor.and_then(|c| c.first().copied()).unwrap_or(0) as usize;
+            let mut list = ListStream::new(&[]);
+            for (name, bytes) in &self.events[from..] {
+                list.items.push((name.clone(), Ok(bytes.clone())));
+            }
+            list.complete = false;
+            list.cursor = Some(vec![self.events.len() as u8]);
+            list.changes(cursor).await
+        }
+
+        async fn acknowledge(
+            &mut self,
+            acknowledgement: &Acknowledgement,
+        ) -> Result<(), StreamError> {
+            // Moves to the cursor that the journal holds, and not further.
+            if let Some(cursor) = &acknowledgement.cursor {
+                self.safe = cursor[0];
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_crash_at_every_write_loses_nothing_and_takes_nothing_twice() {
+        use crate::test_util::Flaky;
+        let events: Vec<(String, Vec<u8>)> = (0..4)
+            .map(|i| (format!("mail-{i}"), data(20 + i, 120_000)))
+            .collect();
+        let options = SyncOptions {
+            commit_size: 1,
+            pack_size: 100_000,
+            ..SyncOptions::default()
+        };
+        // First find out how many writes a clean run makes.
+        let (clean_target, clean_source) = setup();
+        let flaky = Flaky::new(&clean_target, 10_000);
+        let mut clean_stream = Logged {
+            events: events.clone(),
+            safe: 0,
+            asked: Vec::new(),
+        };
+        run(&flaky, clean_source, &mut clean_stream, &options, 5).unwrap();
+        let total = flaky.log.borrow().len();
+        assert!(total > 8, "{total}");
+
+        let mut crashes = 0;
+        let mut held_positions = BTreeSet::new();
+        let mut items_before = BTreeSet::new();
+        for working_writes in 0..=total {
+            let (target, source) = setup();
+            let mut stream = Logged {
+                events: events.clone(),
+                safe: 0,
+                asked: Vec::new(),
+            };
+            let flaky = Flaky::new(&target, working_writes);
+            let first = run(&flaky, source, &mut stream, &options, 5);
+            let held = read_state(&target, &source).map_or(0, |state| {
+                state.cursor.map_or(0, |cursor| cursor[0] as usize)
+            });
+            crashes += usize::from(first.is_err());
+            held_positions.insert(held);
+            // The collector never moved ahead of the journal: its safe position is the cursor
+            // that the journal holds (the last commit with a cursor), or behind it.
+            assert!(stream.safe as usize <= held, "{working_writes}");
+            if first.is_ok() {
+                assert_eq!(held, events.len(), "{working_writes}");
+                assert_eq!(stream.safe as usize, events.len(), "{working_writes}");
+            }
+
+            let committed_before =
+                read_state(&target, &source).map_or(0, |state| state.files.len());
+            items_before.insert(committed_before);
+
+            // The next run: a new process, with the cursor of the journal. The lock of the failed
+            // run is stale, so it starts later.
+            let mut again = Logged {
+                events: events.clone(),
+                safe: 0,
+                asked: Vec::new(),
+            };
+            let mut rng = TestRng::new(6);
+            let later = NOW + STALE + 1;
+            let lock = block_on(WriterLock::acquire(&target, later, STALE, &mut rng)).unwrap();
+            let report = block_on(sync(
+                &lock,
+                source,
+                &mut again,
+                &options,
+                || later,
+                &mut rng,
+            ))
+            .unwrap();
+            // The collector lists the events after the cursor of the journal. What the journal
+            // had before is known again and not stored twice: only the rest is new.
+            let listed = events.len() - held;
+            let unchanged = if held == 0 { committed_before } else { 0 };
+            assert_eq!(
+                report.items_unchanged as usize, unchanged,
+                "{working_writes}"
+            );
+            assert_eq!(
+                report.items_new as usize,
+                listed - unchanged,
+                "{working_writes}"
+            );
+            assert_eq!(report.items_changed, 0);
+            // Nothing is lost: every event is in the journal.
+            let state = read_state(&target, &source).unwrap();
+            let names: Vec<String> = state.files.iter().map(|(n, _)| n.clone()).collect();
+            let mut expected: Vec<String> = events.iter().map(|(n, _)| n.clone()).collect();
+            expected.sort();
+            assert_eq!(names, expected, "stopped after {working_writes} writes");
+            // Nothing is taken twice: the new run asked from the cursor that the journal held,
+            // so it only read the events after it.
+            assert_eq!(
+                again.asked,
+                [if held == 0 {
+                    None
+                } else {
+                    Some(vec![held as u8])
+                }]
+            );
+            assert_eq!(state.cursor, Some(vec![events.len() as u8]));
+        }
+        // The test did crash the run, and at places where the journal held different positions.
+        assert!(crashes > 5, "{crashes}");
+        // The cursor is only in the last commit, so it is 0 or the end. The commits in the middle
+        // hold items: the run stopped with 0, 1, 2, 3 or 4 items in the journal.
+        assert_eq!(held_positions, BTreeSet::from([0, events.len()]));
+        assert_eq!(items_before.len(), events.len() + 1, "{items_before:?}");
+    }
+
     #[test]
     fn many_small_items_make_several_commits_so_that_a_delta_entry_stays_small() {
         let (target, source) = setup();
         let names: Vec<String> = (0..10).map(|i| format!("file-{i}")).collect();
         let list: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
-        let mut connector = ListConnector::new(&list);
+        let mut stream = ListStream::new(&list);
         // Each change is estimated at 114 bytes: a commit after three of them. The data is
         // far below the size at which a run commits.
         let options = SyncOptions {
             commit_entry_size: 3 * 114,
             ..SyncOptions::default()
         };
-        let report = run(&target, source, &mut connector, &options, 5).unwrap();
+        let report = run(&target, source, &mut stream, &options, 5).unwrap();
         // Items 3, 6 and 9, and the last one.
         assert_eq!(report.commits, 4);
         assert_eq!(report.items_new, 10);
@@ -1365,18 +1609,18 @@ mod tests {
         let (target, source) = setup();
         let names: Vec<String> = (0..10).map(|i| format!("file-{i}")).collect();
         let list: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
-        let mut connector = ListConnector::new(&list);
-        connector.cursor = Some(vec![1]);
-        run_default(&target, source, &mut connector);
+        let mut stream = ListStream::new(&list);
+        stream.cursor = Some(vec![1]);
+        run_default(&target, source, &mut stream);
 
         // The source is empty now: 10 keys of 34 bytes, and an entry takes 3 of them.
-        connector.items.clear();
-        connector.cursor = Some(vec![2]);
+        stream.items.clear();
+        stream.cursor = Some(vec![2]);
         let options = SyncOptions {
             commit_entry_size: 3 * DELETED_KEY_ENTRY_SIZE,
             ..SyncOptions::default()
         };
-        let report = run(&target, source, &mut connector, &options, 6).unwrap();
+        let report = run(&target, source, &mut stream, &options, 6).unwrap();
         assert_eq!(report.items_deleted, 10);
         // 3 + 3 + 3 + 1 keys.
         assert_eq!(report.commits, 4);
@@ -1392,18 +1636,18 @@ mod tests {
         let (target, source) = setup();
         let names: Vec<String> = (0..7).map(|i| format!("file-{i}")).collect();
         let list: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
-        let mut connector = ListConnector::new(&list);
-        run_default(&target, source, &mut connector);
+        let mut stream = ListStream::new(&list);
+        run_default(&target, source, &mut stream);
 
         // A list that is not complete: the source says which items are gone.
-        let mut connector = ListConnector::new(&[]);
-        connector.complete = false;
-        connector.deleted = names.clone();
+        let mut stream = ListStream::new(&[]);
+        stream.complete = false;
+        stream.deleted = names.clone();
         let options = SyncOptions {
             commit_entry_size: 2 * DELETED_KEY_ENTRY_SIZE,
             ..SyncOptions::default()
         };
-        let report = run(&target, source, &mut connector, &options, 6).unwrap();
+        let report = run(&target, source, &mut stream, &options, 6).unwrap();
         assert_eq!(report.items_deleted, 7);
         // 2 + 2 + 2 + 1 keys.
         assert_eq!(report.commits, 4);
@@ -1436,9 +1680,9 @@ mod tests {
         };
         let (target, source) = setup();
         let flaky = Flaky::new(&target, usize::MAX);
-        let mut connector = ListConnector::new(&list);
-        connector.cursor = Some(vec![5]);
-        run(&flaky, source, &mut connector, &options, 5).unwrap();
+        let mut stream = ListStream::new(&list);
+        stream.cursor = Some(vec![5]);
+        run(&flaky, source, &mut stream, &options, 5).unwrap();
         let total = flaky.log.borrow().len();
         // One commit for each item and a last one for the cursor, with a pack and a
         // snapshot header each.
@@ -1449,9 +1693,9 @@ mod tests {
         for working_writes in 0..total {
             let (target, source) = setup();
             let flaky = Flaky::new(&target, working_writes);
-            let mut connector = ListConnector::new(&list);
-            connector.cursor = Some(vec![5]);
-            let result = run(&flaky, source, &mut connector, &options, 5);
+            let mut stream = ListStream::new(&list);
+            stream.cursor = Some(vec![5]);
+            let result = run(&flaky, source, &mut stream, &options, 5);
             assert!(result.is_err(), "stopped after {working_writes} writes");
 
             // The state is a whole number of commits: every item that it shows is
@@ -1465,15 +1709,15 @@ mod tests {
             }
 
             // The lock of the failed run is stale. The new run starts later.
-            let mut connector = ListConnector::new(&list);
-            connector.cursor = Some(vec![5]);
+            let mut stream = ListStream::new(&list);
+            stream.cursor = Some(vec![5]);
             let mut rng = TestRng::new(6);
             let later = NOW + STALE + 1;
             let lock = block_on(WriterLock::acquire(&target, later, STALE, &mut rng)).unwrap();
             let report = block_on(sync(
                 &lock,
                 source,
-                &mut connector,
+                &mut stream,
                 &options,
                 || later,
                 &mut rng,
@@ -1499,14 +1743,14 @@ mod tests {
         target: &'a MemoryTarget,
     }
 
-    impl Connector for Thief<'_> {
-        async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, ConnectorError> {
+    impl ItemStream for Thief<'_> {
+        async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, StreamError> {
             let other = nilperit_format::LockFile {
                 holder_id: nilperit_format::HolderId::from_bytes([0xee; 16]),
                 heartbeat: NOW + 1,
             };
             self.target.insert(LOCK_PATH, other.encode());
-            ListConnector::new(&[("a", b"x")]).changes(None).await
+            ListStream::new(&[("a", b"x")]).changes(None).await
         }
     }
 

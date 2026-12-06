@@ -1,7 +1,7 @@
 //! Helpers of the tests.
 
-use crate::FolderConnector;
-use nilperit_journal::{Connector, SourceItem};
+use crate::FolderCollector;
+use nilperit_journal::{ItemStream, SourceItem};
 use std::fs;
 use std::future::Future;
 use std::io::{self, Read};
@@ -60,7 +60,7 @@ pub(crate) type Listing = Vec<(Vec<u8>, Result<Vec<u8>, io::ErrorKind>)>;
 
 /// Runs the connector and reads the content of every item. It returns whether the
 /// list is complete, the listing sorted by native ID, and the items.
-pub(crate) fn run(connector: &mut FolderConnector) -> (bool, Listing, Vec<SourceItem>) {
+pub(crate) fn run(connector: &mut FolderCollector) -> (bool, Listing, Vec<SourceItem>) {
     let changes = block_on(connector.changes(None)).unwrap();
     assert!(changes.deleted.is_empty());
     assert_eq!(changes.cursor, None);

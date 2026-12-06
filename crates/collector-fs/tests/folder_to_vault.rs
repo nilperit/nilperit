@@ -1,7 +1,7 @@
 //! A folder goes into a vault on disk and comes back out. The source, the vault and
 //! the restore are all real folders. This is the first working system, in a test.
 
-use nilperit_collector_fs::{FolderConnector, Symlinks};
+use nilperit_collector_fs::{FolderCollector, Symlinks};
 use nilperit_format::SourceId;
 use nilperit_journal::{SyncOptions, SyncReport, WriterLock, create_journal, source_id, sync};
 use nilperit_reader::Store;
@@ -133,7 +133,7 @@ impl Setup {
         }
     }
 
-    fn sync(&mut self, connector: &mut FolderConnector, now: i64) -> SyncReport {
+    fn sync(&mut self, connector: &mut FolderCollector, now: i64) -> SyncReport {
         let lock = block_on(WriterLock::acquire(&self.target, now, STALE, &mut self.rng)).unwrap();
         let report = block_on(sync(
             &lock,
@@ -194,7 +194,7 @@ fn a_folder_goes_into_a_vault_and_every_file_comes_back() {
     }
 
     let mut setup = Setup::new(&vault.0);
-    let report = setup.sync(&mut FolderConnector::new(&source.0), NOW);
+    let report = setup.sync(&mut FolderCollector::new(&source.0), NOW);
     assert_eq!(report.commits, 1);
     assert_eq!(report.items_new, 5);
     #[cfg(unix)]
@@ -239,10 +239,10 @@ fn a_second_run_writes_only_what_changed() {
     write(&source.0, "same.txt", b"same");
 
     let mut setup = Setup::new(&vault.0);
-    setup.sync(&mut FolderConnector::new(&source.0), NOW);
+    setup.sync(&mut FolderCollector::new(&source.0), NOW);
 
     // Nothing changed: nothing is written.
-    let report = setup.sync(&mut FolderConnector::new(&source.0), NOW + 1_000);
+    let report = setup.sync(&mut FolderCollector::new(&source.0), NOW + 1_000);
     assert_eq!(report.commits, 0);
     assert_eq!(report.items_unchanged, 3);
 
@@ -252,7 +252,7 @@ fn a_second_run_writes_only_what_changed() {
     write(&source.0, "big.bin", &changed);
     fs::remove_file(source.0.join("old.txt")).unwrap();
     write(&source.0, "new/new.txt", b"new");
-    let report = setup.sync(&mut FolderConnector::new(&source.0), NOW + 2_000);
+    let report = setup.sync(&mut FolderCollector::new(&source.0), NOW + 2_000);
     assert_eq!(report.commits, 1);
     assert_eq!(
         (
@@ -281,7 +281,7 @@ fn the_vault_inside_the_folder_does_not_back_itself_up() {
     let mut setup = Setup::new(&vault_folder);
     let root = source.0.canonicalize().unwrap();
     let excluded = vault_folder.canonicalize().unwrap();
-    let connector = || FolderConnector::new(&root).exclude(&excluded);
+    let connector = || FolderCollector::new(&root).exclude(&excluded);
     let first = setup.sync(&mut connector(), NOW);
     assert_eq!(first.items_new, 1);
     // The vault now has files. A second run does not see them as items.
@@ -300,14 +300,14 @@ fn a_folder_that_cannot_be_read_deletes_nothing_from_the_vault() {
     write(&source.0, "open.txt", b"open");
 
     let mut setup = Setup::new(&vault.0);
-    setup.sync(&mut FolderConnector::new(&source.0), NOW);
+    setup.sync(&mut FolderCollector::new(&source.0), NOW);
 
     fs::set_permissions(source.0.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
     // The owner of the folder ignores permissions: the test makes no sense then.
     if fs::read_dir(source.0.join("locked")).is_ok() {
         return;
     }
-    let report = setup.sync(&mut FolderConnector::new(&source.0), NOW + 1_000);
+    let report = setup.sync(&mut FolderCollector::new(&source.0), NOW + 1_000);
     // The folder is reported, and the file below it is not deleted.
     assert_eq!(report.items_deleted, 0);
     assert_eq!(report.failed.len(), 1);
@@ -319,7 +319,7 @@ fn a_folder_that_cannot_be_read_deletes_nothing_from_the_vault() {
 
     // When the folder can be read again, the vault is as it was.
     fs::set_permissions(source.0.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
-    let report = setup.sync(&mut FolderConnector::new(&source.0), NOW + 2_000);
+    let report = setup.sync(&mut FolderCollector::new(&source.0), NOW + 2_000);
     assert_eq!((report.commits, report.items_unchanged), (0, 2));
 }
 
@@ -335,7 +335,7 @@ fn a_name_that_is_not_text_comes_back_with_the_same_bytes() {
     let name = OsString::from_vec(vec![b'o', b'd', b'd', 0xff, 0xfe]);
     fs::write(source.0.join(&name), b"odd name").unwrap();
     let mut setup = Setup::new(&vault.0);
-    setup.sync(&mut FolderConnector::new(&source.0), NOW);
+    setup.sync(&mut FolderCollector::new(&source.0), NOW);
     let restored = setup.read_all();
     assert_eq!(
         restored.keys().next().unwrap().as_slice(),
@@ -361,13 +361,13 @@ fn links_to_files_stored_elsewhere_are_backed_up_when_the_connector_follows_them
 
     let mut setup = Setup::new(&vault.0);
     // By default the links are reported, and not stored.
-    let report = setup.sync(&mut FolderConnector::new(&source.0), NOW);
+    let report = setup.sync(&mut FolderCollector::new(&source.0), NOW);
     assert_eq!(report.items_new, 1);
     assert_eq!(report.failed.len(), 2);
 
     // With the option, the files that the links point to are in the vault, under the
     // paths of the links. The first run did not store the links, so nothing is lost.
-    let mut follow = FolderConnector::new(&source.0).symlinks(Symlinks::Follow);
+    let mut follow = FolderCollector::new(&source.0).symlinks(Symlinks::Follow);
     let report = setup.sync(&mut follow, NOW + 1_000);
     assert_eq!((report.items_new, report.items_unchanged), (3, 1));
     assert!(report.failed.is_empty(), "{:?}", report.failed);
@@ -389,7 +389,7 @@ fn links_to_files_stored_elsewhere_are_backed_up_when_the_connector_follows_them
     // The disk behind the links is not mounted: nothing is deleted from the vault.
     fs::remove_dir_all(&elsewhere.0).unwrap();
     let report = setup.sync(
-        &mut FolderConnector::new(&source.0).symlinks(Symlinks::Follow),
+        &mut FolderCollector::new(&source.0).symlinks(Symlinks::Follow),
         NOW + 2_000,
     );
     assert_eq!(report.items_deleted, 0);
@@ -399,12 +399,12 @@ fn links_to_files_stored_elsewhere_are_backed_up_when_the_connector_follows_them
 
 #[test]
 fn a_file_that_goes_while_the_run_reads_it_counts_as_deleted() {
-    use nilperit_journal::{Changes, Connector, ConnectorError};
+    use nilperit_journal::{Changes, ItemStream, StreamError};
 
     // A source that lists a file that is gone when the engine reads it.
-    struct Racing(FolderConnector, PathBuf);
-    impl Connector for Racing {
-        async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, ConnectorError> {
+    struct Racing(FolderCollector, PathBuf);
+    impl ItemStream for Racing {
+        async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, StreamError> {
             let changes = self.0.changes(cursor).await;
             fs::remove_file(&self.1).unwrap();
             changes
@@ -416,11 +416,11 @@ fn a_file_that_goes_while_the_run_reads_it_counts_as_deleted() {
     write(&source.0, "stays", b"stays");
     write(&source.0, "goes", b"goes");
     let mut setup = Setup::new(&vault.0);
-    setup.sync(&mut FolderConnector::new(&source.0), NOW);
+    setup.sync(&mut FolderCollector::new(&source.0), NOW);
     assert_eq!(setup.read_all().len(), 2);
 
     // The file is deleted after the walk, before it is read.
-    let mut racing = Racing(FolderConnector::new(&source.0), source.0.join("goes"));
+    let mut racing = Racing(FolderCollector::new(&source.0), source.0.join("goes"));
     let lock = block_on(WriterLock::acquire(
         &setup.target,
         NOW + 1_000,

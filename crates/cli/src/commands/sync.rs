@@ -7,7 +7,7 @@ use crate::environment::Environment;
 use crate::error::CliError;
 use crate::exec::block_on;
 use crate::progress::{Status, with_reporter};
-use nilperit_collector_fs::{FolderConnector, Symlinks};
+use nilperit_collector_fs::{FolderCollector, Symlinks};
 use nilperit_journal::{
     Counts, FailedItem, LockError, Progress, SyncOptions, SyncReport, WriterLock, source_id,
     sync_with_progress,
@@ -52,7 +52,7 @@ pub fn run<R: CryptoRng>(
     let source = source_id(&name).ok_or(CliError::EmptyName)?;
 
     let mut connector =
-        FolderConnector::new(&folder)
+        FolderCollector::new(&folder)
             .exclude(journal)
             .symlinks(if args.follow_symlinks {
                 Symlinks::Follow

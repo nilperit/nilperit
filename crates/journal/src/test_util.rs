@@ -126,13 +126,13 @@ impl WriteTarget for Flaky<'_> {
     }
 }
 
-use crate::connector::{Changes, Connector, ConnectorError, SourceItem};
+use crate::item_stream::{Changes, ItemStream, SourceItem, StreamError};
 use nilperit_format::SourceId;
 use nilperit_reader::Store;
 use std::io::{self, Cursor};
 
 /// A source that is a list in memory.
-pub struct ListConnector {
+pub struct ListStream {
     /// The items: native ID, and the content or the reason why it cannot be read.
     pub items: Vec<(String, Result<Vec<u8>, io::ErrorKind>)>,
     /// Whether the list is complete (see `Changes::complete`).
@@ -143,9 +143,11 @@ pub struct ListConnector {
     pub cursor: Option<Vec<u8>>,
     /// The cursors that the engine gave, one for each run.
     pub received: Vec<Option<Vec<u8>>>,
+    /// The acknowledgements that the journal sent, in order.
+    pub acknowledged: Vec<crate::item_stream::Acknowledgement>,
 }
 
-impl ListConnector {
+impl ListStream {
     /// A complete list of items that can be read.
     pub fn new(items: &[(&str, &[u8])]) -> Self {
         Self {
@@ -157,12 +159,21 @@ impl ListConnector {
             deleted: Vec::new(),
             cursor: None,
             received: Vec::new(),
+            acknowledged: Vec::new(),
         }
     }
 }
 
-impl Connector for ListConnector {
-    async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, ConnectorError> {
+impl ItemStream for ListStream {
+    async fn acknowledge(
+        &mut self,
+        acknowledgement: &crate::item_stream::Acknowledgement,
+    ) -> Result<(), StreamError> {
+        self.acknowledged.push(acknowledgement.clone());
+        Ok(())
+    }
+
+    async fn changes(&mut self, cursor: Option<&[u8]>) -> Result<Changes, StreamError> {
         self.received.push(cursor.map(<[u8]>::to_vec));
         let items = self
             .items

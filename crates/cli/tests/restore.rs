@@ -6,7 +6,7 @@ mod common;
 use common::{Made, TempDir, block_on, env, init, nilperit, write};
 use nilperit_format::SourceId;
 use nilperit_journal::{
-    Changes, Connector, ConnectorError, SourceItem, SyncOptions, WriterLock, source_id, sync,
+    Changes, ItemStream, SourceItem, StreamError, SyncOptions, WriterLock, source_id, sync,
 };
 use nilperit_reader::Store;
 use nilperit_reader::layout::pack_path;
@@ -80,8 +80,8 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
 /// folder cannot have.
 struct Items(Vec<(Vec<u8>, Vec<u8>)>);
 
-impl Connector for Items {
-    async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, ConnectorError> {
+impl ItemStream for Items {
+    async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, StreamError> {
         let items = self
             .0
             .iter()

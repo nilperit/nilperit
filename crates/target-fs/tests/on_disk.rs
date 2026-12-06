@@ -2,7 +2,7 @@
 //! read everything back with the reader. Nothing here is in memory except the source.
 
 use nilperit_journal::{
-    Changes, Connector, ConnectorError, SourceItem, SyncOptions, WriterLock, create_journal,
+    Changes, ItemStream, SourceItem, StreamError, SyncOptions, WriterLock, create_journal,
     source_id, sync,
 };
 use nilperit_reader::layout::LOCK_PATH;
@@ -83,8 +83,8 @@ impl Drop for TempDir {
 /// A source that is a list of files in memory.
 struct Files(Vec<(String, Vec<u8>)>);
 
-impl Connector for Files {
-    async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, ConnectorError> {
+impl ItemStream for Files {
+    async fn changes(&mut self, _: Option<&[u8]>) -> Result<Changes, StreamError> {
         let items = self
             .0
             .iter()
