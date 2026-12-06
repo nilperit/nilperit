@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Made, Outcome, TempDir, env, init, nilperit, nilperit_with_input, write};
+use common::{Made, Outcome, TempDir, env, init, nilperit, write};
 use nilperit_cli::{Environment, ProgressMode};
 use std::path::Path;
 use std::time::Duration;
@@ -15,10 +15,9 @@ const SECRET: &str = "secret-name-of-a-file";
 
 /// An environment that shows a line at every report: the commands are fast, so a real
 /// interval would show nothing.
-fn showing(dir: &TempDir) -> Environment {
+fn showing(_dir: &TempDir) -> Environment {
     Environment {
         progress: ProgressMode::Heartbeat(Duration::ZERO),
-        ..env(dir)
     }
 }
 
@@ -43,8 +42,8 @@ fn sync(made: &Made, folder: &Path, env: &Environment) -> Outcome {
         &[
             "sync",
             folder.to_str().unwrap(),
-            "--vault",
-            made.vault.to_str().unwrap(),
+            "--journal",
+            made.journal.to_str().unwrap(),
         ],
         env,
     )
@@ -63,7 +62,7 @@ fn sync_tells_what_it_does_and_how_far_it_is() {
     // The steps, in the order of the run.
     let steps: Vec<&str> = outcome.err.lines().collect();
     let position = |text: &str| steps.iter().position(|line| line.starts_with(text));
-    let opening = position("Opening the vault").expect(&outcome.err);
+    let opening = position("Opening the journal").expect(&outcome.err);
     let listing = position("Listing the folder").expect(&outcome.err);
     let backing_up = position("Backing up: ").expect(&outcome.err);
     assert!(opening < listing && listing < backing_up, "{}", outcome.err);
@@ -108,10 +107,9 @@ fn a_file_name_is_never_on_a_line_of_progress() {
 
 #[test]
 fn a_run_that_ends_quickly_shows_nothing_on_a_terminal() {
-    let (dir, made, folder) = filled("progress-quick");
+    let (_dir, made, folder) = filled("progress-quick");
     let live = Environment {
         progress: ProgressMode::Live,
-        ..env(&dir)
     };
     let outcome = sync(&made, &folder, &live);
     assert!(outcome.succeeded());
@@ -147,23 +145,22 @@ fn a_second_run_with_nothing_new_still_reads_the_journal() {
 fn ls_tells_how_far_it_is_in_the_items() {
     let (dir, made, folder) = filled("progress-ls");
     assert!(sync(&made, &folder, &env(&dir)).succeeded());
-    let outcome = nilperit_with_input(
+    let outcome = nilperit(
         &[
             "ls",
-            "--vault",
-            made.vault.to_str().unwrap(),
+            "--journal",
+            made.journal.to_str().unwrap(),
             "--name",
             folder.to_str().unwrap(),
         ],
         &showing(&dir),
-        &made.phrase,
     );
     assert!(outcome.succeeded(), "{}", outcome.err);
     // The list has the names. The progress has not.
     assert!(outcome.out.contains(SECRET), "{}", outcome.out);
     assert!(!outcome.out.contains("Reading"), "{}", outcome.out);
     for step in [
-        "Opening the vault",
+        "Opening the journal",
         "Reading the packs",
         "Reading the snapshots",
         "Reading the journal",
@@ -178,10 +175,9 @@ fn ls_tells_how_far_it_is_in_the_items() {
 fn ls_of_the_overview_tells_how_far_it_is_in_the_sources() {
     let (dir, made, folder) = filled("progress-ls-sources");
     assert!(sync(&made, &folder, &env(&dir)).succeeded());
-    let outcome = nilperit_with_input(
-        &["ls", "--vault", made.vault.to_str().unwrap()],
+    let outcome = nilperit(
+        &["ls", "--journal", made.journal.to_str().unwrap()],
         &showing(&dir),
-        &made.phrase,
     );
     assert!(outcome.succeeded(), "{}", outcome.err);
     assert!(
@@ -196,15 +192,14 @@ fn restore_tells_how_many_files_and_bytes_it_has_written() {
     let (dir, made, folder) = filled("progress-restore");
     assert!(sync(&made, &folder, &env(&dir)).succeeded());
     let destination = dir.0.join("restored");
-    let outcome = nilperit_with_input(
+    let outcome = nilperit(
         &[
             "restore",
             destination.to_str().unwrap(),
-            "--vault",
-            made.vault.to_str().unwrap(),
+            "--journal",
+            made.journal.to_str().unwrap(),
         ],
         &showing(&dir),
-        &made.phrase,
     );
     assert!(outcome.succeeded(), "{}", outcome.err);
     assert!(outcome.out.contains("Restored 3 items"), "{}", outcome.out);
@@ -241,11 +236,17 @@ fn restore_tells_how_many_files_and_bytes_it_has_written() {
 fn an_error_after_a_line_of_progress_starts_on_a_clean_line() {
     let (dir, made, folder) = filled("progress-error");
     assert!(sync(&made, &folder, &env(&dir)).succeeded());
-    // The wrong phrase: the error comes after the first step, on a line of its own.
-    let outcome = nilperit_with_input(
-        &["ls", "--vault", made.vault.to_str().unwrap()],
+    // A journal whose two configs are damaged: the error comes after the first step, on a line
+    // of its own.
+    for name in ["config-a", "config-b"] {
+        let path = made.journal.join(name);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[0] ^= 0xff;
+        std::fs::write(&path, bytes).unwrap();
+    }
+    let outcome = nilperit(
+        &["ls", "--journal", made.journal.to_str().unwrap()],
         &showing(&dir),
-        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
     );
     assert!(outcome.failed());
     assert!(outcome.err.ends_with('\n'), "{}", outcome.err);

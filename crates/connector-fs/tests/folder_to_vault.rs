@@ -146,7 +146,7 @@ impl Setup {
         let lock = block_on(WriterLock::acquire(&self.target, now, STALE, &mut self.rng)).unwrap();
         let report = block_on(sync(
             &lock,
-            &self.credential,
+            Some(&self.credential),
             self.source,
             connector,
             &SyncOptions::default(),
@@ -444,7 +444,7 @@ fn a_file_that_goes_while_the_run_reads_it_counts_as_deleted() {
     .unwrap();
     let report = block_on(sync(
         &lock,
-        &setup.credential,
+        Some(&setup.credential),
         setup.source,
         &mut racing,
         &SyncOptions::default(),

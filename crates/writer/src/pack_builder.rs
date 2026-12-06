@@ -38,6 +38,8 @@ pub enum BuildError {
     UnknownType(u32),
     /// An object is 4 GiB or larger (format.md 6.7.6).
     TooLarge,
+    /// A sealed pack needs a credential, and the builder has none.
+    NoCredential,
     /// The encryption failed.
     Encryption,
     /// The seal failed.
@@ -51,6 +53,7 @@ impl fmt::Display for BuildError {
         match self {
             Self::UnknownType(t) => write!(f, "object type {t} is not an object in a pack"),
             Self::TooLarge => f.write_str("the object is too large for a pack"),
+            Self::NoCredential => f.write_str("a sealed pack needs a credential"),
             Self::Encryption => f.write_str("the encryption failed"),
             Self::Seal(e) => write!(f, "the seal failed: {e}"),
             Self::Format(e) => write!(f, "the pack is not valid: {e}"),
@@ -81,7 +84,7 @@ pub struct BuiltPack {
 
 /// Collects objects for one pack.
 pub struct PackBuilder<'a> {
-    credential: &'a Credential,
+    credential: Option<&'a Credential>,
     class: PackClass,
     suite: CipherSuite,
     // The key of R objects. It exists after the first R object.
@@ -96,13 +99,17 @@ pub struct PackBuilder<'a> {
 impl<'a> PackBuilder<'a> {
     /// Starts an empty sealed pack of a class.
     pub fn new(credential: &'a Credential, class: PackClass) -> Self {
-        Self::with_suite(credential, class, CipherSuite::Sealed)
+        Self::with_suite(Some(credential), class, CipherSuite::Sealed)
     }
 
     /// Starts an empty pack of a class with this cipher suite. A pack with `none` stores the
-    /// objects as they are, with no key. The credential still makes the object IDs in this
-    /// step of the roadmap (they are keyed hashes until step 2).
-    pub fn with_suite(credential: &'a Credential, class: PackClass, suite: CipherSuite) -> Self {
+    /// objects as they are, and needs no credential. A sealed pack needs one: without it,
+    /// `add` and `finish` give `NoCredential`.
+    pub fn with_suite(
+        credential: Option<&'a Credential>,
+        class: PackClass,
+        suite: CipherSuite,
+    ) -> Self {
         Self {
             credential,
             class,
@@ -168,8 +175,9 @@ impl<'a> PackBuilder<'a> {
 
         let packed = match self.suite {
             CipherSuite::Sealed => {
+                let credential = self.credential.ok_or(BuildError::NoCredential)?;
                 let key = match key_class {
-                    KeyClass::W => self.credential.writer().pack_object_key(),
+                    KeyClass::W => credential.writer().pack_object_key(),
                     KeyClass::R => {
                         let pack_key = self.pack_key.get_or_insert_with(|| AeadKey::generate(rng));
                         AeadKey::from_bytes(*pack_key.as_bytes())
@@ -216,7 +224,9 @@ impl<'a> PackBuilder<'a> {
 
         let seal = match (&self.pack_key, self.suite) {
             (Some(pack_key), CipherSuite::Sealed) => seal_pack_key(
-                self.credential.read_public_key(),
+                self.credential
+                    .ok_or(BuildError::NoCredential)?
+                    .read_public_key(),
                 pack_key,
                 &header_hash,
                 rng,
@@ -247,8 +257,9 @@ impl<'a> PackBuilder<'a> {
         let plain_table = table.encode(self.suite)?;
         let trailer = match self.suite {
             CipherSuite::Sealed => {
+                let credential = self.credential.ok_or(BuildError::NoCredential)?;
                 let packed_table = encrypt(
-                    &self.credential.writer().pack_table_key(),
+                    &credential.writer().pack_table_key(),
                     &header_hash,
                     &plain_table,
                     rng,
@@ -502,7 +513,7 @@ mod tests {
     fn a_pack_with_none_stores_the_objects_as_they_are_and_needs_no_key_to_open() {
         let credential = Credential::from_seed(&seed());
         let mut rng = TestRng::new(11);
-        let mut builder = PackBuilder::with_suite(&credential, PackClass::Data, CipherSuite::None);
+        let mut builder = PackBuilder::with_suite(None, PackClass::Data, CipherSuite::None);
         let chunk = builder.add(CHUNK, b"secret", false, &mut rng).unwrap();
         let content = builder
             .add(CONTENT_OBJECT, &repetitive(), true, &mut rng)
@@ -552,11 +563,9 @@ mod tests {
     #[test]
     fn a_pack_with_none_is_the_same_for_the_same_objects() {
         // Nothing is random in a pack with `none`: the bytes depend only on the objects.
-        let credential = Credential::from_seed(&seed());
         let build = |seed: u64| {
             let mut rng = TestRng::new(seed);
-            let mut builder =
-                PackBuilder::with_suite(&credential, PackClass::Data, CipherSuite::None);
+            let mut builder = PackBuilder::with_suite(None, PackClass::Data, CipherSuite::None);
             builder.add(CHUNK, b"a", true, &mut rng).unwrap();
             builder.add(CONTENT_OBJECT, b"b", false, &mut rng).unwrap();
             builder.finish(&mut rng).unwrap()

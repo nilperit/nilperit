@@ -26,6 +26,8 @@ pub enum CommitError {
     Header(ObjectError),
     /// The encryption of the snapshot header failed.
     Encryption,
+    /// The store is sealed, and the commit has no credential.
+    NoCredential,
 }
 
 impl fmt::Display for CommitError {
@@ -35,6 +37,7 @@ impl fmt::Display for CommitError {
             Self::Target(e) => e.fmt(f),
             Self::Header(e) => write!(f, "the snapshot header is not valid: {e}"),
             Self::Encryption => f.write_str("the encryption failed"),
+            Self::NoCredential => f.write_str("a sealed store needs a credential"),
         }
     }
 }
@@ -66,7 +69,7 @@ impl From<TargetError> for CommitError {
 /// `clock` gives the time of this node in milliseconds.
 pub async fn commit<T: WriteTarget, R: CryptoRng>(
     lock: &WriterLock<'_, T>,
-    credential: &Credential,
+    credential: Option<&Credential>,
     packs: &[BuiltPack],
     header: &SnapshotHeader,
     clock: impl Fn() -> i64,
@@ -80,7 +83,10 @@ pub async fn commit<T: WriteTarget, R: CryptoRng>(
     let stored = header.encode().map_err(CommitError::Header)?;
     let file = match header.vault.cipher_suite {
         CipherSuite::Sealed => encrypt(
-            &credential.writer().snapshot_header_key(),
+            &credential
+                .ok_or(CommitError::NoCredential)?
+                .writer()
+                .snapshot_header_key(),
             &[],
             &stored,
             rng,
@@ -230,7 +236,15 @@ mod tests {
             vault: essentials.clone(),
         };
         let lock = lock(target);
-        block_on(commit(&lock, &credential, &[pack], &header, || NOW, rng)).unwrap();
+        block_on(commit(
+            &lock,
+            Some(&credential),
+            &[pack],
+            &header,
+            || NOW,
+            rng,
+        ))
+        .unwrap();
         block_on(lock.release()).unwrap();
         entry_id
     }
@@ -345,7 +359,7 @@ mod tests {
         let held = lock(&flaky);
         block_on(commit(
             &held,
-            &credential,
+            Some(&credential),
             &packs,
             &header,
             || NOW,
@@ -375,7 +389,7 @@ mod tests {
             let held = lock(&flaky);
             let result = block_on(commit(
                 &held,
-                &credential,
+                Some(&credential),
                 &packs,
                 &header,
                 || NOW,
@@ -415,7 +429,7 @@ mod tests {
         assert!(
             block_on(commit(
                 &held,
-                &credential,
+                Some(&credential),
                 &packs,
                 &header,
                 || NOW,
@@ -435,7 +449,7 @@ mod tests {
         .unwrap();
         block_on(commit(
             &held,
-            &credential,
+            Some(&credential),
             &packs,
             &header,
             || later,
@@ -475,7 +489,7 @@ mod tests {
 
         let result = block_on(commit(
             &held,
-            &credential,
+            Some(&credential),
             &packs,
             &header,
             || later,
@@ -508,7 +522,7 @@ mod tests {
         let held = lock(&target);
         block_on(commit(
             &held,
-            &credential,
+            Some(&credential),
             &packs,
             &header,
             || NOW + 5_000,

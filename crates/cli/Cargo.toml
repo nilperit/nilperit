@@ -1,6 +1,6 @@
 [package]
 name = "nilperit-cli"
-description = "The nilperit program: a personal backup into an encrypted, versioned, deduplicated vault"
+description = "The nilperit program: a personal backup into a journal of plain, versioned, deduplicated history"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -26,8 +26,6 @@ nilperit-connector-fs.workspace = true
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
 rand_core = { version = "0.10", default-features = false }
-rpassword = "7"
-zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 //! `nilperit restore`: write the files of a source back into a folder.
 //!
-//! The vault is not trusted. A damaged or hostile vault must not be able to write outside
+//! The journal is not trusted. A damaged or hostile journal must not be able to write outside
 //! the folder or over a file of the person, so:
 //!
 //! - **The name of an item is checked.** A native ID with an empty part, `.` or `..`, a zero
@@ -16,7 +16,7 @@
 //! - **Everything is checked.** The content is read with the checks of the reader (tags,
 //!   object IDs, size and content hash). The size must be the size of the item record.
 //! - **No special bits.** The permission bits are restored with `0o777`. A setuid, setgid or
-//!   sticky bit in the vault is not applied.
+//!   sticky bit in the journal is not applied.
 
 use super::common::{OpenVault, open_vault, parse_source_id};
 use crate::cli::RestoreArgs;
@@ -24,15 +24,13 @@ use crate::display::size;
 use crate::environment::Environment;
 use crate::error::CliError;
 use crate::exec::block_on;
-use crate::phrase::read_seed;
 use crate::progress::{Reporter, Status, with_reporter};
-use nilperit_crypto::RootSeed;
 use nilperit_format::{ItemRecord, SourceId};
 use nilperit_reader::ContentError;
 use nilperit_writer::source_id;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,18 +42,16 @@ const EXIT_WITH_WARNINGS: u8 = 3;
 pub fn run(
     args: &RestoreArgs,
     env: &Environment,
-    stdin: &mut dyn BufRead,
     out: &mut dyn Write,
     err: &mut (dyn Write + Send),
 ) -> Result<ExitCode, CliError> {
-    // Check the arguments before the person types the phrase.
+    // Check the arguments first.
     let by_id = args.source_id.as_deref().map(parse_source_id).transpose()?;
     let filter = args.path.as_deref().map(parse_filter).transpose()?;
 
-    let seed = read_seed(args.phrase.phrase_file.as_deref(), env, stdin)?;
     // The report of the run is written when the line of progress is gone.
     let report = with_reporter(err, env.progress, |reporter| {
-        restore_source(args, seed, by_id, filter.as_deref(), reporter)
+        restore_source(args, by_id, filter.as_deref(), reporter)
     })?;
     report.show(out, err, args.verbose)?;
     Ok(
@@ -67,16 +63,14 @@ pub fn run(
     )
 }
 
-/// Restores the items of one source, and tells how far it is. The vault is opened here, with
-/// the phrase that the person gave.
+/// Restores the items of one source, and tells how far it is. The journal is opened here.
 fn restore_source(
     args: &RestoreArgs,
-    seed: RootSeed,
     by_id: Option<SourceId>,
     filter: Option<&[u8]>,
     reporter: &Reporter<'_, '_>,
 ) -> Result<Report, CliError> {
-    let open = open_vault(&args.vault, seed, reporter)?;
+    let open = open_vault(&args.journal, reporter)?;
     let source = choose_source(&open, args.name.as_deref(), by_id)?;
     let head = open.snapshots.head(&source).ok_or(CliError::NoSuchSource)?;
     reporter.report(Status::step("Reading the journal"));
@@ -107,7 +101,7 @@ fn restore_source(
         }
     }
 
-    let destination = prepare_destination(&args.destination, &args.vault)?;
+    let destination = prepare_destination(&args.destination, &args.journal)?;
     let mut report = Report {
         unreadable_records,
         ..Report::default()
@@ -220,7 +214,7 @@ enum Reason {
     LinkInTheWay,
     /// A file is where a folder must be.
     FileInTheWay,
-    /// The content cannot be read from the vault, or it does not pass the checks.
+    /// The content cannot be read from the journal, or it does not pass the checks.
     Unreadable,
     /// The content has another size than the item record says.
     WrongSize,
@@ -235,7 +229,7 @@ impl Reason {
             Self::LinkInTheWay => "a symbolic link is where a folder must be".into(),
             Self::FileInTheWay => "a file is where a folder must be".into(),
             Self::Unreadable => {
-                "the content cannot be read from the vault, or it is damaged".into()
+                "the content cannot be read from the journal, or it is damaged".into()
             }
             Self::WrongSize => "the content has another size than the item record says".into(),
             Self::Io(kind) => format!("the file system failed ({kind:?})"),
@@ -320,7 +314,7 @@ impl Report {
         if self.unreadable_records > 0 {
             writeln!(
                 err,
-                "warning: {} {} could not be read from the vault, so it has no name and was not restored",
+                "warning: {} {} could not be read from the journal, so it has no name and was not restored",
                 self.unreadable_records,
                 if self.unreadable_records == 1 {
                     "item"

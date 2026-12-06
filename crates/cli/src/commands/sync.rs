@@ -1,6 +1,6 @@
-//! `nilperit sync`: back up a folder into a vault.
+//! `nilperit sync`: back up a folder into a journal.
 
-use super::common::{load_node_credential, now_ms, read_vault_id};
+use super::common::now_ms;
 use crate::cli::SyncArgs;
 use crate::display::size;
 use crate::environment::Environment;
@@ -34,16 +34,14 @@ pub fn run<R: CryptoRng>(
     err: &mut (dyn Write + Send),
     rng: &mut R,
 ) -> Result<ExitCode, CliError> {
-    let target = FsTarget::new(&args.vault);
-    let vault_id = read_vault_id(&target)?;
-    let credential = load_node_credential(args.credential.clone(), env, &vault_id)?;
+    let target = FsTarget::new(&args.journal);
 
     let folder = fs::canonicalize(&args.folder).map_err(|e| CliError::Folder(e.kind()))?;
     if !folder.is_dir() {
         return Err(CliError::Folder(io::ErrorKind::InvalidInput));
     }
-    // The vault can be inside the folder. The walk leaves it out.
-    let vault = fs::canonicalize(&args.vault).map_err(|e| CliError::Folder(e.kind()))?;
+    // The journal can be inside the folder. The walk leaves it out.
+    let journal = fs::canonicalize(&args.journal).map_err(|e| CliError::Folder(e.kind()))?;
 
     // The name of a source is the full path of the folder, unless the person gave one. The
     // path is changed to text when it is not text (format.md 5.4.5.1).
@@ -55,7 +53,7 @@ pub fn run<R: CryptoRng>(
 
     let mut connector =
         FolderConnector::new(&folder)
-            .exclude(vault)
+            .exclude(journal)
             .symlinks(if args.follow_symlinks {
                 Symlinks::Follow
             } else {
@@ -82,7 +80,7 @@ pub fn run<R: CryptoRng>(
     let result = with_reporter(err, env.progress, |reporter| {
         block_on(sync_with_progress(
             &lock,
-            &credential,
+            None,
             source,
             &mut connector,
             &SyncOptions::default(),
@@ -115,11 +113,11 @@ fn status(progress: Progress) -> Status {
         )
     };
     match progress {
-        Progress::OpeningVault => Status::step("Opening the vault"),
+        Progress::OpeningVault => Status::step("Opening the journal"),
         Progress::ReplayingJournal => Status::step("Reading the journal"),
         Progress::ReadingSource => Status::step("Listing the folder"),
         Progress::Reading(counts) => transfer("Backing up", counts),
-        Progress::Committing(counts) => transfer("Writing to the vault", counts),
+        Progress::Committing(counts) => transfer("Writing to the journal", counts),
     }
 }
 
@@ -135,7 +133,7 @@ fn show(out: &mut dyn Write, report: &SyncReport, verbose: bool) -> io::Result<(
         };
         writeln!(
             out,
-            "Nothing changed: {n} {noun} {verb} in the vault already."
+            "Nothing changed: {n} {noun} {verb} in the journal already."
         )?;
         return out.flush();
     }
@@ -161,7 +159,7 @@ fn show(out: &mut dyn Write, report: &SyncReport, verbose: bool) -> io::Result<(
     if !report.failed.is_empty() {
         writeln!(
             out,
-            "{} {} could not be read{}. They are not in this snapshot, and what the vault has of them stays.",
+            "{} {} could not be read{}. They are not in this snapshot, and what the journal has of them stays.",
             report.failed.len(),
             if report.failed.len() == 1 {
                 "item"
@@ -196,7 +194,7 @@ fn why(failed: &FailedItem) -> String {
         }
         io::ErrorKind::PermissionDenied => "permission denied".into(),
         io::ErrorKind::FileTooLarge => {
-            "too large for the vault (above about 7.5 TiB with the default chunk size)".into()
+            "too large for the journal (above about 7.5 TiB with the default chunk size)".into()
         }
         io::ErrorKind::InvalidInput => "the same name occurs twice".into(),
         io::ErrorKind::Other => {
@@ -216,6 +214,6 @@ mod tests {
             native_id: b"x".to_vec(),
             kind: io::ErrorKind::FileTooLarge,
         };
-        assert!(why(&failed).starts_with("too large for the vault"));
+        assert!(why(&failed).starts_with("too large for the journal"));
     }
 }
