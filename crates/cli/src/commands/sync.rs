@@ -16,6 +16,7 @@ use nilperit_target_fs::FsTarget;
 use rand_core::CryptoRng;
 use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 /// The time of silence after which a run can take over the writer lock of another run
@@ -34,27 +35,65 @@ pub fn run<R: CryptoRng>(
     err: &mut (dyn Write + Send),
     rng: &mut R,
 ) -> Result<ExitCode, CliError> {
-    let target = FsTarget::new(&args.journal);
+    let request = SyncRequest {
+        journal: &args.journal,
+        folder: &args.folder,
+        name: args.name.as_deref(),
+        follow_symlinks: args.follow_symlinks,
+    };
+    let report = with_reporter(err, env.progress, |reporter| {
+        sync_folder(&request, rng, &mut |progress| {
+            reporter.report(status(progress));
+        })
+    })?;
 
-    let folder = fs::canonicalize(&args.folder).map_err(|e| CliError::Folder(e.kind()))?;
+    show(out, &report, args.verbose)?;
+    Ok(if report.failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(EXIT_WITH_WARNINGS)
+    })
+}
+
+/// One folder into one journal: what `sync` and each run of `run` do.
+pub struct SyncRequest<'a> {
+    /// The folder of the journal.
+    pub journal: &'a Path,
+    /// The folder to back up.
+    pub folder: &'a Path,
+    /// The name of the source. The default is the full path of the folder.
+    pub name: Option<&'a str>,
+    /// Whether to follow symbolic links.
+    pub follow_symlinks: bool,
+}
+
+/// Backs up a folder into a journal: it takes the writer lock, runs the engine, and frees the
+/// lock whatever the result was. `progress` hears the steps. It has numbers only.
+pub fn sync_folder<R: CryptoRng>(
+    request: &SyncRequest<'_>,
+    rng: &mut R,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<SyncReport, CliError> {
+    let target = FsTarget::new(request.journal);
+
+    let folder = fs::canonicalize(request.folder).map_err(|e| CliError::Folder(e.kind()))?;
     if !folder.is_dir() {
         return Err(CliError::Folder(io::ErrorKind::InvalidInput));
     }
     // The journal can be inside the folder. The walk leaves it out.
-    let journal = fs::canonicalize(&args.journal).map_err(|e| CliError::Folder(e.kind()))?;
+    let journal = fs::canonicalize(request.journal).map_err(|e| CliError::Folder(e.kind()))?;
 
     // The name of a source is the full path of the folder, unless the person gave one. The
     // path is changed to text when it is not text (format.md 5.4.5.1).
-    let name = args
+    let name = request
         .name
-        .clone()
-        .unwrap_or_else(|| folder.to_string_lossy().into_owned());
+        .map_or_else(|| folder.to_string_lossy().into_owned(), str::to_owned);
     let source = source_id(&name).ok_or(CliError::EmptyName)?;
 
     let mut connector =
         FolderCollector::new(&folder)
             .exclude(journal)
-            .symlinks(if args.follow_symlinks {
+            .symlinks(if request.follow_symlinks {
                 Symlinks::Follow
             } else {
                 Symlinks::Skip
@@ -77,27 +116,18 @@ pub fn run<R: CryptoRng>(
         }
         Err(e) => return Err(CliError::Lock(e)),
     };
-    let result = with_reporter(err, env.progress, |reporter| {
-        block_on(sync_with_progress(
-            &lock,
-            source,
-            &mut connector,
-            &SyncOptions::default(),
-            now_ms,
-            rng,
-            &mut |progress| reporter.report(status(progress)),
-        ))
-    });
+    let result = block_on(sync_with_progress(
+        &lock,
+        source,
+        &mut connector,
+        &SyncOptions::default(),
+        now_ms,
+        rng,
+        progress,
+    ));
     // Free the lock whatever the result was. When this fails, the lock goes stale.
     let _ = block_on(lock.release());
-    let report = result?;
-
-    show(out, &report, args.verbose)?;
-    Ok(if report.failed.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(EXIT_WITH_WARNINGS)
-    })
+    Ok(result?)
 }
 
 /// What the person reads of a step of the run. It has numbers only: a name never goes on

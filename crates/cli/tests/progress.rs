@@ -18,6 +18,7 @@ const SECRET: &str = "secret-name-of-a-file";
 fn showing(_dir: &TempDir) -> Environment {
     Environment {
         progress: ProgressMode::Heartbeat(Duration::ZERO),
+        ..Environment::default()
     }
 }
 
@@ -110,6 +111,7 @@ fn a_run_that_ends_quickly_shows_nothing_on_a_terminal() {
     let (_dir, made, folder) = filled("progress-quick");
     let live = Environment {
         progress: ProgressMode::Live,
+        ..Environment::default()
     };
     let outcome = sync(&made, &folder, &live);
     assert!(outcome.succeeded());

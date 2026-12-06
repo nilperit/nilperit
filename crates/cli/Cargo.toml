@@ -25,6 +25,9 @@ nilperit-collector-fs.workspace = true
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
 rand_core = { version = "0.10", default-features = false }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+serde = { version = "1.0.229", default-features = false, features = ["derive", "std"] }
+ctrlc = { version = "3.5.4", features = ["termination"] }
 
 [dev-dependencies]
 # The tests make a sealed vault, to show that the commands refuse it.
