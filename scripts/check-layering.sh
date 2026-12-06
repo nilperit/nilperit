@@ -33,15 +33,23 @@ workspace_packages=$(cargo metadata --format-version 1 --no-deps --locked |
 
 has_package() { grep -qx "$1" <<<"$workspace_packages"; }
 
-deps_of() {
-  cargo tree --locked -p "$1" --edges normal,build --prefix none --format '{p}' |
-    awk '{print $1}' | sort -u | grep -vx "$1" || true
+# The dependencies of a crate, one name per line. A failure of `cargo tree` (for example a
+# lock file that is out of date) stops the script: it must never look like "no dependency".
+deps_of() { # crate
+  local tree
+  if ! tree=$(cargo tree --locked -p "$1" --edges normal,build --prefix none --format '{p}' 2>&1); then
+    echo "::error::cargo tree failed for $1:" >&2
+    echo "$tree" >&2
+    return 1
+  fi
+  awk '{print $1}' <<<"$tree" | sort -u | grep -vx "$1" || true
 }
 
 status=0
 check() { # crate, pattern, reason
-  local hits
-  hits=$(deps_of "$1" | grep -E "$2" || true)
+  local deps hits
+  deps=$(deps_of "$1") || exit 1
+  hits=$(grep -E "$2" <<<"$deps" || true)
   if [ -n "$hits" ]; then
     echo "::error::$1 must not depend on ($3):"
     echo "$hits" | sed 's/^/  - /'
