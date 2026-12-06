@@ -8,7 +8,7 @@ use crate::lock::{LockError, WriterLock};
 use crate::pack_builder::BuiltPack;
 use crate::target::WriteTarget;
 use nilperit_crypto::{CryptoRng, encrypt};
-use nilperit_format::{ObjectError, PackClass, SnapshotHeader};
+use nilperit_format::{CipherSuite, ObjectError, PackClass, SnapshotHeader, plain_check_value};
 use nilperit_reader::TargetError;
 use nilperit_reader::layout::{pack_path, snapshot_path};
 use std::fmt;
@@ -75,15 +75,23 @@ pub async fn commit<T: WriteTarget, R: CryptoRng>(
     let target = lock.target();
     lock.refresh(clock()).await?;
     // Encode and encrypt the header first: a header that is not valid must not
-    // leave packs behind.
+    // leave packs behind. In a sealed store the file is one W object (format.md 3.3.7.1). In a
+    // journal it is the stored bytes and a check value (format.md 3.3.7.3).
     let stored = header.encode().map_err(CommitError::Header)?;
-    let file = encrypt(
-        &credential.writer().snapshot_header_key(),
-        &[],
-        &stored,
-        rng,
-    )
-    .map_err(|_| CommitError::Encryption)?;
+    let file = match header.vault.cipher_suite {
+        CipherSuite::Sealed => encrypt(
+            &credential.writer().snapshot_header_key(),
+            &[],
+            &stored,
+            rng,
+        )
+        .map_err(|_| CommitError::Encryption)?,
+        CipherSuite::None => {
+            let mut file = stored.clone();
+            file.extend_from_slice(&plain_check_value(&stored));
+            file
+        }
+    };
 
     for class in [PackClass::Data, PackClass::Metadata] {
         for pack in packs.iter().filter(|pack| pack.class == class) {

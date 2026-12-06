@@ -6,9 +6,10 @@ use crate::pack::{ObjectReadError, Pack, PackOpenError};
 use crate::target::{Target, TargetError};
 use alloc::vec::Vec;
 use core::fmt;
-use nilperit_crypto::seal::KEM_NAME;
 use nilperit_crypto::{RootSeed, WriterKey, verify_config_mac};
-use nilperit_format::{ObjectError, ObjectId, PackName, VaultConfig, split_config_file};
+use nilperit_format::{
+    CipherSuite, ObjectError, ObjectId, PackName, VaultConfig, plain_check_value, split_config_file,
+};
 
 /// A vault could not be opened.
 #[derive(Debug)]
@@ -72,10 +73,12 @@ impl<T: Target> Vault<T> {
     /// public part of the read key in the config is the one of `keys`.
     pub async fn open_with(target: T, keys: Keys) -> Result<Self, VaultError> {
         let config = choose_config(&target, keys.writer()).await?;
-        if config.essentials.key_encapsulation != KEM_NAME {
-            return Err(VaultError::UnknownAlgorithm);
-        }
-        if config.essentials.read_public_key[..] != keys.read_public_key().to_bytes()[..] {
+        // A store with `none` has no read public key. A sealed store must have the one of the
+        // keys (the config decode checks that the field fits the cipher suite).
+        if config.essentials.cipher_suite == CipherSuite::Sealed
+            && config.essentials.read_public_key.as_deref()
+                != Some(&keys.read_public_key().to_bytes()[..])
+        {
             return Err(VaultError::ChangedConfig);
         }
         Ok(Self {
@@ -151,23 +154,41 @@ async fn choose_config<T: Target>(
         .ok_or(VaultError::NoValidConfig)
 }
 
-/// Checks one config file. A file that is too large, whose MAC is not correct,
-/// or that does not decode is ignored (`None`). A file that is authentic but
-/// newer or uses an unknown algorithm stops the reader (format.md 7.2.4).
+/// Checks one config file. A file that is too large, whose MAC or check value is not correct,
+/// or that does not decode is ignored (`None`). A file that is authentic but newer or uses an
+/// unknown algorithm stops the reader (format.md 7.2.4).
+///
+/// The cipher suite is in the map, so the reader reads the map first. It trusts the map for
+/// nothing but the cipher suite and the format version (format.md 7.2.4): it then checks the
+/// MAC (a sealed store) or the check value (a store with `none`) before it uses the config.
+/// When the map names a version or an algorithm that this code does not know, the suite is
+/// not known either, so a valid MAC or a valid check value stops the reader.
 fn check_config_file(
     file: &[u8],
     writer: &WriterKey,
 ) -> Result<Option<(VaultConfig, Vec<u8>)>, VaultError> {
-    let Ok((map, mac)) = split_config_file(file) else {
+    let Ok((map, value)) = split_config_file(file) else {
         return Ok(None);
     };
-    if !verify_config_mac(&writer.config_mac_key(), map, &mac) {
-        return Ok(None);
-    }
+    let mac_ok = || verify_config_mac(&writer.config_mac_key(), map, &value);
+    let check_ok = || plain_check_value(map) == value;
+    let stop_when_authentic = |error: VaultError| {
+        if mac_ok() || check_ok() {
+            Err(error)
+        } else {
+            Ok(None)
+        }
+    };
     match VaultConfig::decode(map) {
-        Ok(config) => Ok(Some((config, file.to_vec()))),
-        Err(ObjectError::NewerFormat(v)) => Err(VaultError::NewerFormat(v)),
-        Err(ObjectError::UnknownAlgorithm) => Err(VaultError::UnknownAlgorithm),
+        Ok(config) => {
+            let authentic = match config.essentials.cipher_suite {
+                CipherSuite::Sealed => mac_ok(),
+                CipherSuite::None => check_ok(),
+            };
+            Ok(authentic.then(|| (config, file.to_vec())))
+        }
+        Err(ObjectError::NewerFormat(v)) => stop_when_authentic(VaultError::NewerFormat(v)),
+        Err(ObjectError::UnknownAlgorithm) => stop_when_authentic(VaultError::UnknownAlgorithm),
         Err(_) => Ok(None),
     }
 }
@@ -326,12 +347,79 @@ mod tests {
             open(target(Some(file(&unknown)), None)),
             Err(VaultError::UnknownAlgorithm)
         ));
-        let mut kem = config(&seed(), 1, 1);
-        kem.essentials.key_encapsulation = "other-kem".to_string();
+    }
+
+    // ---- A journal: the cipher suite `none`
+
+    use crate::test_util::{plain_config, plain_config_file};
+
+    fn plain_file(sequence: u64, id: u8) -> Vec<u8> {
+        plain_config_file(&plain_config(sequence, id))
+    }
+
+    #[test]
+    fn opens_a_journal_whose_config_has_a_check_value_and_no_read_public_key() {
+        let file = plain_file(1, 1);
+        let vault = open(target(Some(file.clone()), Some(file))).unwrap();
+        assert_eq!(
+            vault.config().essentials.cipher_suite,
+            nilperit_format::CipherSuite::None
+        );
+        assert_eq!(vault.config().essentials.read_public_key, None);
+        // The config does not belong to a seed: another seed opens it as well.
+        let other = RootSeed::from_bytes([8; 32]);
+        assert!(block_on(Vault::open(target(Some(plain_file(1, 1)), None), &other)).is_ok());
+    }
+
+    #[test]
+    fn a_journal_uses_the_copy_with_the_highest_sequence_and_ignores_a_damaged_copy() {
+        let mut damaged = plain_file(9, 1);
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        let vault = open(target(Some(damaged), Some(plain_file(2, 1)))).unwrap();
+        assert_eq!(vault.config().sequence, 2);
+        // A change in the map is found by the check value as well.
+        let mut changed = plain_file(9, 1);
+        changed[3] ^= 1;
+        let vault = open(target(Some(changed), Some(plain_file(1, 1)))).unwrap();
+        assert_eq!(vault.config().sequence, 1);
+        // Two valid copies with the same sequence that differ are an error, as in a vault.
         assert!(matches!(
-            open(target(Some(file(&kem)), None)),
-            Err(VaultError::UnknownAlgorithm)
+            open(target(Some(plain_file(3, 1)), Some(plain_file(3, 2)))),
+            Err(VaultError::ChangedConfig)
         ));
+    }
+
+    #[test]
+    fn the_value_at_the_end_must_be_the_one_of_the_cipher_suite() {
+        // A config with `none` that ends with a MAC, and a sealed config that ends with a
+        // check value: neither is accepted (format.md 3.3.8).
+        let plain_with_mac = file_with_key(&plain_config(1, 1), &seed());
+        assert!(matches!(
+            open(target(Some(plain_with_mac), None)),
+            Err(VaultError::NoValidConfig)
+        ));
+        let sealed = config(&seed(), 1, 1);
+        let sealed_with_check = plain_config_file(&sealed);
+        assert!(matches!(
+            open(target(Some(sealed_with_check), None)),
+            Err(VaultError::NoValidConfig)
+        ));
+    }
+
+    #[test]
+    fn a_journal_stops_on_a_newer_format_version_only_when_the_check_value_is_right() {
+        let mut newer = plain_config(1, 1);
+        newer.essentials.format_version = 1;
+        let good = plain_config_file(&newer);
+        assert!(matches!(
+            open(target(Some(plain_file(1, 1)), Some(good.clone()))),
+            Err(VaultError::NewerFormat(1))
+        ));
+        let mut bad = good;
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(open(target(Some(plain_file(1, 1)), Some(bad))).is_ok());
     }
 
     #[test]

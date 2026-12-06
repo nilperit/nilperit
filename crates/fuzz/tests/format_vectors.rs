@@ -4,7 +4,7 @@
 //! document and the files that the tests read can drift apart without anyone noticing.
 
 /// The clause that starts each code block of Appendix A, and the file that holds the block.
-const VECTORS: [(&str, &str); 15] = [
+const VECTORS: [(&str, &str); 16] = [
     ("A.1.1.", include_str!("../vectors/a01_1_envelope.hex")),
     (
         "A.6.2.",
@@ -32,6 +32,10 @@ const VECTORS: [(&str, &str); 15] = [
     ),
     ("A.11.1.", include_str!("../vectors/a11_1_writer_lock.hex")),
     ("A.12.4.", include_str!("../vectors/a12_4_pack_none.hex")),
+    (
+        "A.13.1.1.",
+        include_str!("../vectors/a13_1_1_config_file_journal.hex"),
+    ),
     (
         "A.13.2.",
         include_str!("../vectors/a13_2_snapshot_header_journal.hex"),

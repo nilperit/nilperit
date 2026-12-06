@@ -160,10 +160,9 @@ mod tests {
         VaultEssentials {
             format_version: 0,
             vault_id: VaultId::from_bytes([0x11; 16]),
-            encryption: String::from("xchacha20-poly1305"),
+            cipher_suite: crate::pack::CipherSuite::Sealed,
             hash: String::from("blake3"),
-            key_encapsulation: String::from("x-wing-draft-06"),
-            read_public_key: vec![1, 2, 3],
+            read_public_key: Some(vec![1, 2, 3]),
         }
     }
 
@@ -289,11 +288,15 @@ mod tests {
             SnapshotHeader::decode(&raw_object(SnapshotHeader::TYPE_ID, &fields)),
             Err(ObjectError::NewerFormat(1))
         );
-        for (encryption, hash) in [("aes-gcm", "blake3"), ("xchacha20-poly1305", "sha256")] {
-            let mut other = vault();
-            other.encryption = String::from(encryption);
-            other.hash = String::from(hash);
-            let fields = with_field(&base(), KEY_VAULT, Some(other.encode_map()));
+        // An unknown hash name, and an unknown cipher suite name (the key 4 of the map).
+        let mut other = vault();
+        other.hash = String::from("sha256");
+        let mut suite = vault().fields();
+        suite.retain(|(key, _)| *key != 4);
+        suite.push((4, write_text("aes-gcm")));
+        suite.sort_by_key(|(key, _)| *key);
+        for map in [other.encode_map(), write_map(&suite)] {
+            let fields = with_field(&base(), KEY_VAULT, Some(map));
             assert_eq!(
                 SnapshotHeader::decode(&raw_object(SnapshotHeader::TYPE_ID, &fields)),
                 Err(ObjectError::UnknownAlgorithm)

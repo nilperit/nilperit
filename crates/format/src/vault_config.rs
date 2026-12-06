@@ -1,9 +1,11 @@
-//! The vault config (format.md 7.2) and the essential fields that a snapshot
-//! header repeats (format.md 5.9.1).
+//! The store config (format.md 7.2) and the essential fields that a snapshot
+//! header repeats (format.md 5.9.1). The names in the code still say "vault": the rename to
+//! "store" is a later step of the roadmap.
 //!
-//! A config file is the bytes of one deterministic CBOR map followed by a MAC of
-//! 32 bytes. This module reads and writes the map and splits the file. It does
-//! not make or check the MAC: that needs keys, which are in `nilperit-crypto`.
+//! A config file is the bytes of one deterministic CBOR map followed by a value of 32 bytes:
+//! a MAC in a sealed store, and a check value (a BLAKE3 hash of the map) in a store with the
+//! cipher suite `none`. This module reads and writes the map and splits the file. It does not
+//! make or check the MAC: that needs keys, which are in `nilperit-crypto`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -16,21 +18,20 @@ use crate::fields::{
     write_map, write_text, write_u64,
 };
 use crate::ids::VaultId;
-use crate::pack::{ENCRYPTION_XCHACHA20_POLY1305, FORMAT_VERSION, HASH_BLAKE3, MAX_OBJECT_SIZE};
+use crate::pack::{CipherSuite, FORMAT_VERSION, HASH_BLAKE3, MAX_OBJECT_SIZE};
 
 /// The largest allowed config file, in bytes (format.md 7.2.1).
 pub const MAX_CONFIG_SIZE: usize = 1 << 20;
-/// The size of the MAC at the end of a config file.
+/// The size of the MAC or the check value at the end of a config file.
 pub const MAC_SIZE: usize = 32;
 
 const KEY_FORMAT_VERSION: u64 = 1;
 const KEY_SEQUENCE: u64 = 2;
 const KEY_VAULT_ID: u64 = 3;
-const KEY_ENCRYPTION: u64 = 4;
+const KEY_CIPHER_SUITE: u64 = 4;
 const KEY_HASH: u64 = 5;
-const KEY_KEY_ENCAPSULATION: u64 = 6;
-const KEY_READ_PUBLIC_KEY: u64 = 7;
-const KEY_PROFILES: u64 = 8;
+const KEY_READ_PUBLIC_KEY: u64 = 6;
+const KEY_PROFILES: u64 = 7;
 
 /// The fields that the vault config and every snapshot header have (format.md 7.2.7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,30 +40,31 @@ pub struct VaultEssentials {
     pub format_version: u32,
     /// The vault ID.
     pub vault_id: VaultId,
-    /// The name of the AEAD algorithm.
-    pub encryption: String,
+    /// The cipher suite of all packs of the store.
+    pub cipher_suite: CipherSuite,
     /// The name of the hash algorithm.
     pub hash: String,
-    /// The name of the key encapsulation algorithm.
-    pub key_encapsulation: String,
-    /// The public part of the read key.
-    pub read_public_key: Vec<u8>,
+    /// The public part of the read key. A sealed store has it, and a store with `none` does
+    /// not (format.md 7.2.2).
+    pub read_public_key: Option<Vec<u8>>,
 }
 
 impl VaultEssentials {
     /// The fields with the numbers of the vault config map, in ascending order.
     pub(crate) fn fields(&self) -> Vec<(u64, Vec<u8>)> {
-        alloc::vec![
+        let mut fields = alloc::vec![
             (
                 KEY_FORMAT_VERSION,
                 write_u64(u64::from(self.format_version))
             ),
             (KEY_VAULT_ID, write_bytes(self.vault_id.as_bytes())),
-            (KEY_ENCRYPTION, write_text(&self.encryption)),
+            (KEY_CIPHER_SUITE, write_text(self.cipher_suite.name())),
             (KEY_HASH, write_text(&self.hash)),
-            (KEY_KEY_ENCAPSULATION, write_text(&self.key_encapsulation)),
-            (KEY_READ_PUBLIC_KEY, write_bytes(&self.read_public_key)),
-        ]
+        ];
+        if let Some(key) = &self.read_public_key {
+            fields.push((KEY_READ_PUBLIC_KEY, write_bytes(key)));
+        }
+        fields
     }
 
     /// The map that a snapshot header contains (format.md 5.9.1).
@@ -71,27 +73,41 @@ impl VaultEssentials {
     }
 
     /// Reads the essential fields from the fields of a map. Rejects a format
-    /// version that is newer than this code, and an unknown encryption or hash name.
+    /// version that is newer than this code, an unknown cipher suite or hash name, and a
+    /// read public key that does not fit the cipher suite (a sealed store has one, and a
+    /// store with `none` has none).
     pub(crate) fn read(fields: &Fields<'_>) -> Result<Self, ObjectError> {
         let format_version = read_u32(fields.require(KEY_FORMAT_VERSION)?, KEY_FORMAT_VERSION)?;
         if format_version > FORMAT_VERSION {
             return Err(ObjectError::NewerFormat(format_version));
         }
-        let encryption = read_text(fields.require(KEY_ENCRYPTION)?, KEY_ENCRYPTION)?;
+        let suite = read_text(fields.require(KEY_CIPHER_SUITE)?, KEY_CIPHER_SUITE)?;
         let hash = read_text(fields.require(KEY_HASH)?, KEY_HASH)?;
-        if encryption != ENCRYPTION_XCHACHA20_POLY1305 || hash != HASH_BLAKE3 {
+        let cipher_suite = CipherSuite::from_name(&suite).ok_or(ObjectError::UnknownAlgorithm)?;
+        if hash != HASH_BLAKE3 {
             return Err(ObjectError::UnknownAlgorithm);
+        }
+        let read_public_key = fields
+            .get(KEY_READ_PUBLIC_KEY)
+            .map(|raw| read_bytes(raw, KEY_READ_PUBLIC_KEY))
+            .transpose()?;
+        match (cipher_suite, &read_public_key) {
+            (CipherSuite::Sealed, None) => {
+                return Err(ObjectError::MissingField(KEY_READ_PUBLIC_KEY));
+            }
+            (CipherSuite::None, Some(_)) => {
+                return Err(ObjectError::Rule(
+                    "a store with `none` has a read public key",
+                ));
+            }
+            _ => {}
         }
         Ok(Self {
             format_version,
             vault_id: VaultId::from_bytes(read_array(fields.require(KEY_VAULT_ID)?, KEY_VAULT_ID)?),
-            encryption,
+            cipher_suite,
             hash,
-            key_encapsulation: read_text(
-                fields.require(KEY_KEY_ENCAPSULATION)?,
-                KEY_KEY_ENCAPSULATION,
-            )?,
-            read_public_key: read_bytes(fields.require(KEY_READ_PUBLIC_KEY)?, KEY_READ_PUBLIC_KEY)?,
+            read_public_key,
         })
     }
 
@@ -224,7 +240,7 @@ fn read_profiles(raw: &[u8]) -> Result<Vec<ChunkingProfile>, ObjectError> {
     Ok(out)
 }
 
-/// Splits a config file into the map and the MAC (format.md 7.2.1).
+/// Splits a config file into the map and the MAC or check value (format.md 7.2.1).
 pub fn split_config_file(file: &[u8]) -> Result<(&[u8], [u8; MAC_SIZE]), ObjectError> {
     if file.len() > MAX_CONFIG_SIZE {
         return Err(ObjectError::Rule("config is larger than the limit"));
@@ -238,7 +254,7 @@ pub fn split_config_file(file: &[u8]) -> Result<(&[u8], [u8; MAC_SIZE]), ObjectE
     Ok((map, out))
 }
 
-/// Joins the map and the MAC into the bytes of a config file.
+/// Joins the map and the MAC or check value into the bytes of a config file.
 pub fn join_config_file(map: &[u8], mac: &[u8; MAC_SIZE]) -> Result<Vec<u8>, ObjectError> {
     if map.len() + MAC_SIZE > MAX_CONFIG_SIZE {
         return Err(ObjectError::Rule("config is larger than the limit"));
@@ -259,10 +275,17 @@ mod tests {
         VaultEssentials {
             format_version: 0,
             vault_id: VaultId::from_bytes([0x11; 16]),
-            encryption: String::from("xchacha20-poly1305"),
+            cipher_suite: CipherSuite::Sealed,
             hash: String::from("blake3"),
-            key_encapsulation: String::from("x-wing-draft-06"),
-            read_public_key: vec![9; 1216],
+            read_public_key: Some(vec![9; 1216]),
+        }
+    }
+
+    fn plain_essentials() -> VaultEssentials {
+        VaultEssentials {
+            cipher_suite: CipherSuite::None,
+            read_public_key: None,
+            ..essentials()
         }
     }
 
@@ -396,10 +419,15 @@ mod tests {
             VaultConfig::decode(&raw_map(&newer, 1, &[])),
             Err(ObjectError::NewerFormat(1))
         );
-        let mut aead = essentials();
-        aead.encryption = String::from("aes-gcm");
+        // A cipher suite that this code does not know. The raw map puts the name in the field.
+        let mut fields = essentials().fields();
+        fields.retain(|(key, _)| *key != KEY_CIPHER_SUITE);
+        fields.push((KEY_CIPHER_SUITE, write_text("aes-gcm")));
+        fields.push((KEY_SEQUENCE, write_u64(1)));
+        fields.sort_by_key(|(k, _)| *k);
+        fields.push((KEY_PROFILES, write_array(&[])));
         assert_eq!(
-            VaultConfig::decode(&raw_map(&aead, 1, &[])),
+            VaultConfig::decode(&write_map(&fields)),
             Err(ObjectError::UnknownAlgorithm)
         );
         let mut hash = essentials();
@@ -408,11 +436,42 @@ mod tests {
             VaultConfig::decode(&raw_map(&hash, 1, &[])),
             Err(ObjectError::UnknownAlgorithm)
         );
-        // The name of the key encapsulation algorithm is not checked here: the reader
-        // checks it when it opens a seal (format.md 3.3.2.3).
-        let mut kem = essentials();
-        kem.key_encapsulation = String::from("something-else");
-        assert!(VaultConfig::decode(&raw_map(&kem, 1, &[])).is_ok());
+    }
+
+    #[test]
+    fn the_read_public_key_must_fit_the_cipher_suite() {
+        // A sealed store without a read public key, and a store with `none` that has one.
+        let sealed_without = VaultEssentials {
+            read_public_key: None,
+            ..essentials()
+        };
+        assert_eq!(
+            VaultConfig::decode(&raw_map(&sealed_without, 1, &[])),
+            Err(ObjectError::MissingField(KEY_READ_PUBLIC_KEY))
+        );
+        let plain_with = VaultEssentials {
+            cipher_suite: CipherSuite::None,
+            ..essentials()
+        };
+        assert!(matches!(
+            VaultConfig::decode(&raw_map(&plain_with, 1, &[])),
+            Err(ObjectError::Rule(_))
+        ));
+        // The same two rules for the essentials that a snapshot header repeats.
+        let map = sealed_without.encode_map();
+        assert!(VaultEssentials::decode_map(&map, 9).is_err());
+    }
+
+    #[test]
+    fn a_config_of_a_store_with_none_round_trips() {
+        let config = VaultConfig {
+            essentials: plain_essentials(),
+            ..config()
+        };
+        let bytes = config.encode().unwrap();
+        assert_eq!(VaultConfig::decode(&bytes).unwrap(), config);
+        // No read public key: the map is small.
+        assert!(bytes.len() < 100);
     }
 
     #[test]
