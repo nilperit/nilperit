@@ -1,9 +1,7 @@
 //! The inputs that the mutations start from: valid input of every kind.
 //!
-//! Most of them are made by the encoders of the format crate. The packs are interim vectors:
-//! they have the objects of the test vector A.8 of format.md and the header of the cipher
-//! suite, with the keyed object IDs of the earlier design. Step 2 of the roadmap replaces them
-//! with A.8 and A.12. Other software than this code made them.
+//! Most of them are made by the encoders of the format crate. The packs are the test vectors A.8
+//! and A.12 of format.md (files in `vectors/`). Other software than this code made them.
 
 use crate::checks::pack_file;
 use crate::fixtures::unhex;
@@ -14,17 +12,17 @@ use nilperit_format::{
     VaultConfig, VaultEssentials, VaultId, join_config_file, plain_check_value,
 };
 
-/// A sealed pack of 412 bytes: the objects of A.8 with the header of the cipher suite.
-pub const A8_PACK: &str = "894e504b0d0a1a0a32000000a401000200037822782d77696e672d64726166742d30362b7863686163686132302d706f6c79313330350466626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c6a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b581881144c0fd989adddcc5eedb6f47d37397b3cd35618ea3128751e7000000000000009d000000000000004e504b2d454e440a";
+/// The sealed pack of A.8 (412 bytes).
+pub const A8_PACK: &str = include_str!("../vectors/a08_5_sealed_pack.hex");
 
-/// The plaintext of its object table (109 bytes).
-pub const A8_TABLE: &str = "a30003010102a1018287582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e016152183e182f676465666c61746505875820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e026157186d187a646e6f6e651852";
+/// The plaintext of its object table (109 bytes, A.8.3).
+pub const A8_TABLE: &str = "a30003010102a10182875820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc985631016152183e182f676465666c61746505875820844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed1026157186d187a646e6f6e651852";
 
-/// The same objects in a pack with `none` (280 bytes).
-pub const NONE_PACK: &str = "894e504b0d0a1a0a13000000a40100020003646e6f6e650466626c616b6533cb48cdc9c90700a30002010102a40181582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e0205035820ba57c82d8e9d4648188e4ef7eac18ec0c841bd7f817d115e1ed84bc0c05cb20e0401a30003010102a1018286582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e01181f07676465666c61746505865820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e0218261852646e6f6e6518524a02cde7b01f65be6946857975eed388524ee768e6e2789257bf740585869e94780000000000000088000000000000004e504b2d454e440a";
+/// The pack with `none` of A.12 (280 bytes).
+pub const NONE_PACK: &str = include_str!("../vectors/a12_4_pack_none.hex");
 
 /// The plaintext of its object table (104 bytes, entries of 6 items).
-pub const NONE_TABLE: &str = "a30003010102a1018286582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e01181f07676465666c61746505865820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e0218261852646e6f6e651852";
+pub const NONE_TABLE: &str = "a30003010102a10182865820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc98563101181f07676465666c61746505865820844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed10218261852646e6f6e651852";
 
 // The positions in the sealed pack.
 const HEADER: (usize, usize) = (0, 62);

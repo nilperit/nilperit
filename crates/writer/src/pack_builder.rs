@@ -149,7 +149,7 @@ impl<'a> PackBuilder<'a> {
             KeyClass::of_type(object_type).ok_or(BuildError::UnknownType(object_type))?;
         // Before the hash and the encryption: an object that is too large costs nothing.
         let unpacked_size = object_size(stored.len())?;
-        let id = ObjectId::from_bytes(self.credential.domains().object_id(object_type, stored));
+        let id = ObjectId::from_bytes(nilperit_format::hash::object_id(object_type, stored));
         if self.seen.contains(&id) {
             return Ok(id);
         }
@@ -285,7 +285,7 @@ mod tests {
     use super::*;
     use crate::test_util::{TestRng, block_on, unhex};
     use nilperit_crypto::Keys;
-    use nilperit_crypto::{DedupKey, RootSeed, WriterKey};
+    use nilperit_crypto::{RootSeed, WriterKey};
     use nilperit_format::object_type::{CHUNK, CONTENT_OBJECT, DELTA_ENTRY, ITEM_RECORD};
     use nilperit_reader::layout::pack_path;
     use nilperit_reader::{MemoryTarget, ObjectReadError, Pack};
@@ -487,7 +487,6 @@ mod tests {
         let wrong = Keys::new(
             WriterKey::from_bytes(*seed().writer_key().as_bytes()),
             other.read_key(),
-            &seed().dedup_key(),
         );
         assert!(matches!(
             read(&target, &opened, &wrong, &id, CHUNK),
@@ -600,13 +599,11 @@ mod tests {
 
     #[test]
     fn makes_the_body_of_the_appendix_pack() {
-        // The pack of the earlier design (keyed object IDs), made with other software. The
-        // keys and the nonces are those of A.8.2. The header, the seal and the table differ,
-        // because the vector has a placeholder seal and the old header. The objects must be
-        // the same. Step 2 of the roadmap adopts A.8 of format.md.
-        let dedup = DedupKey::from_bytes(std::array::from_fn(|i| i as u8));
+        // Format.md A.8, made with other software. The keys and the nonces are those of A.8.2.
+        // The header, the seal and the table differ, because the vector has a placeholder seal
+        // and compresses the chunk. The content object must be the same.
         let writer = WriterKey::from_bytes(std::array::from_fn(|i| 0x20 + i as u8));
-        let credential = Credential::new(&dedup, writer, seed().read_key().public_key());
+        let credential = Credential::new(writer, seed().read_key().public_key());
 
         // The random bytes that the builder asks for, in order: the pack key
         // `40 .. 5f`, the nonce of the chunk, the nonce of the content object.
@@ -616,7 +613,7 @@ mod tests {
         let mut rng = TestRng::scripted(script);
 
         let content = unhex(
-            "a30002010102a40181582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e0205035820ba57c82d8e9d4648188e4ef7eac18ec0c841bd7f817d115e1ed84bc0c05cb20e0401",
+            "a30002010102a401815820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc98563102050358204a78299d4c2faa8b13c997dccb26abdab9711c0c1c0a38ed991c0066fbbb81ac0401",
         );
         let mut builder = PackBuilder::new(&credential, PackClass::Data);
         // A.8 compresses the chunk, although the stream (7 bytes) is longer than
@@ -628,11 +625,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             chunk_id.as_bytes()[..],
-            unhex("09c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e")[..]
+            unhex("eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc985631")[..]
         );
         assert_eq!(
             content_id.as_bytes()[..],
-            unhex("286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e")[..]
+            unhex("844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed1")[..]
         );
         let pack = builder.finish(&mut rng).unwrap();
 
@@ -645,17 +642,19 @@ mod tests {
         let body = &pack.bytes[header_len..trailer_offset];
         assert_eq!(body.len(), 45 + 122);
 
-        // The content object (W, not compressed) is the packed object of A.8: the
-        // last 122 bytes of its body.
-        let a8_body = unhex(include_str!("../tests/a8_body.hex").trim());
+        // The content object (W, not compressed) is the packed object of A.8: the last 122
+        // bytes of its body. The vector is the file of format.md A.8.5.
+        let a8 = unhex(include_str!("../../fuzz/vectors/a08_5_sealed_pack.hex").trim());
+        // The header of A.8 has 62 bytes, and its trailer starts at 231.
+        let a8_body = &a8[62..231];
         assert_eq!(a8_body.len(), 47 + 122);
         assert_eq!(body[45..], a8_body[47..]);
 
-        // The chunk (R, not compressed): the nonce `01` x 24, then the ciphertext and
-        // the tag of `hello` with the pack key `40 .. 5f` and the associated data
-        // (chunk ID, type ID 1). Made with PyNaCl, not with this code.
+        // The chunk (R, not compressed): the nonce `01` x 24, then the ciphertext and the tag
+        // of `hello` with the pack key `40 .. 5f` and the associated data (chunk ID, type ID 1).
+        // Made with PyNaCl, not with this code.
         let chunk = unhex(
-            "010101010101010101010101010101010101010101010101e5ae23aecd7158df2ccbf6acf810b335cb8fd45261",
+            "010101010101010101010101010101010101010101010101e5ae23aecdfa992c729909c302d4bc96fe93b6591e",
         );
         assert_eq!(body[..45], chunk[..]);
     }

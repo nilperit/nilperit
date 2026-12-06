@@ -29,7 +29,7 @@ use crate::progress::{Reporter, Status, with_reporter};
 use nilperit_crypto::RootSeed;
 use nilperit_format::{ItemRecord, SourceId};
 use nilperit_reader::ContentError;
-use nilperit_writer::{Credential, source_id};
+use nilperit_writer::source_id;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Write};
@@ -162,7 +162,7 @@ fn choose_source(
     by_id: Option<SourceId>,
 ) -> Result<SourceId, CliError> {
     if let Some(name) = name {
-        return source_id(&Credential::from_seed(&open.seed), name).ok_or(CliError::EmptyName);
+        return source_id(name).ok_or(CliError::EmptyName);
     }
     if let Some(id) = by_id {
         return Ok(id);

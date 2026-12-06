@@ -1,7 +1,7 @@
 //! The credential file of a node.
 //!
-//! The node credential is what a machine needs to add data to a vault: the dedup key, the
-//! writer key and the public part of the read key (format.md 3.2.4). It cannot read the
+//! The node credential is what a machine needs to add data to a vault: the writer key and the
+//! public part of the read key (format.md 3.2.4). It cannot read the
 //! vault. It lives in a file on the machine, and only the user can read that file. It is
 //! never in the vault (ADR 0004). The file is local to the machine. It is not part of the
 //! format of the vault.
@@ -9,9 +9,8 @@
 //! The file is text, so that a person can copy it to another machine:
 //!
 //! ```text
-//! nilperit-credential 1
+//! nilperit-credential 2
 //! vault <32 hexadecimal characters>
-//! dedup <64 hexadecimal characters>
 //! writer <64 hexadecimal characters>
 //! read-public-key <2432 hexadecimal characters>
 //! ```
@@ -19,7 +18,7 @@
 //! Reading is strict: any other text is an error.
 
 use crate::secret_file::{SecretFileError, read_private_text};
-use nilperit_crypto::{DedupKey, ReadPublicKey, RootSeed, WriterKey};
+use nilperit_crypto::{ReadPublicKey, RootSeed, WriterKey};
 use nilperit_format::VaultId;
 use nilperit_writer::Credential;
 use std::fmt;
@@ -28,7 +27,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use zeroize::Zeroizing;
 
-const HEADER: &str = "nilperit-credential 1";
+const HEADER: &str = "nilperit-credential 2";
 /// A credential file is a few kilobytes. A larger file is not one.
 const MAX_SIZE: u64 = 8 * 1024;
 
@@ -108,12 +107,10 @@ pub fn write_credential(
     vault_id: &VaultId,
     seed: &RootSeed,
 ) -> Result<(), CredentialError> {
-    let dedup = seed.dedup_key();
     let writer = seed.writer_key();
     let public_key = seed.read_key().public_key().to_bytes();
     let text = Zeroizing::new(format!(
-        "{HEADER}\nvault {vault_id}\ndedup {}\nwriter {}\nread-public-key {}\n",
-        hex(dedup.as_bytes()),
+        "{HEADER}\nvault {vault_id}\nwriter {}\nread-public-key {}\n",
         hex(writer.as_bytes()),
         hex(&public_key),
     ));
@@ -174,7 +171,6 @@ fn parse(text: &str) -> Result<(VaultId, Credential), CredentialError> {
         ))
     };
     let vault = field("vault", 16)?;
-    let dedup = field("dedup", 32)?;
     let writer = field("writer", 32)?;
     let public_key = field(
         "read-public-key",
@@ -194,11 +190,7 @@ fn parse(text: &str) -> Result<(VaultId, Credential), CredentialError> {
     vault_id.copy_from_slice(&vault);
     let public_key =
         ReadPublicKey::from_bytes(&public_key).map_err(|_| bad("the public key is not valid"))?;
-    let credential = Credential::new(
-        &DedupKey::from_bytes(*to_array(&dedup)),
-        WriterKey::from_bytes(*to_array(&writer)),
-        public_key,
-    );
+    let credential = Credential::new(WriterKey::from_bytes(*to_array(&writer)), public_key);
     Ok((VaultId::from_bytes(vault_id), credential))
 }
 
@@ -247,15 +239,7 @@ mod tests {
         let (id, credential) = load_credential(&path).unwrap();
         assert_eq!(id, vault_id());
         let expected = Credential::from_seed(&seed());
-        // The same keys: the same hashes, and the same keys for a reader.
-        assert_eq!(
-            credential.domains().source_id(b"photos"),
-            expected.domains().source_id(b"photos")
-        );
-        assert_eq!(
-            credential.domains().object_id(1, b"x"),
-            expected.domains().object_id(1, b"x")
-        );
+        // The same keys.
         assert_eq!(credential.writer().as_bytes(), expected.writer().as_bytes());
         assert_eq!(
             credential.read_public_key().to_bytes()[..],
@@ -267,8 +251,8 @@ mod tests {
     fn the_file_is_text_with_the_keys_of_a_node_and_not_the_root_seed() {
         let dir = TempDir::new("text");
         let (_, text) = written(&dir);
-        assert!(text.starts_with("nilperit-credential 1\nvault 1111"));
-        assert_eq!(text.lines().count(), 5);
+        assert!(text.starts_with("nilperit-credential 2\nvault 1111"));
+        assert_eq!(text.lines().count(), 4);
         assert!(text.ends_with('\n'));
         assert!(text.contains(&hex(seed().writer_key().as_bytes())));
         // The seed has the bytes `07` x 32. Its keys derive from it, and it is not here.
@@ -361,7 +345,7 @@ mod tests {
         let mut cases: Vec<(String, &str)> = vec![
             (String::new(), "empty"),
             (
-                good.replace("nilperit-credential 1", "nilperit-credential 2"),
+                good.replace("nilperit-credential 2", "nilperit-credential 3"),
                 "version",
             ),
             (good.trim_end().to_string(), "no final newline"),
@@ -371,14 +355,11 @@ mod tests {
             (good.to_uppercase(), "uppercase"),
             (lines[1..].join("\n") + "\n", "no header"),
             (
-                format!("{}\n{}\n", lines[0], lines[1..4].join("\n")),
+                format!("{}\n{}\n", lines[0], lines[1..3].join("\n")),
                 "a line is missing",
             ),
             (
-                format!(
-                    "{}\n{}\n{}\n{}\n{}\n",
-                    lines[0], lines[1], lines[3], lines[2], lines[4]
-                ),
+                format!("{}\n{}\n{}\n{}\n", lines[0], lines[1], lines[3], lines[2]),
                 "lines in another order",
             ),
             (
@@ -393,16 +374,16 @@ mod tests {
                 good.replacen(&key_line(2), &format!("{}00", key_line(2)), 1),
                 "a long value",
             ),
-            (good.replacen("dedup ", "dedup  ", 1), "two spaces"),
-            (good.replacen("dedup ", "dedup=", 1), "another separator"),
+            (good.replacen("writer ", "writer  ", 1), "two spaces"),
+            (good.replacen("writer ", "writer=", 1), "another separator"),
             (
-                good.replacen(&key_line(2)[6..8], "zz", 1),
+                good.replacen(&key_line(2)[7..9], "zz", 1),
                 "not hexadecimal",
             ),
             (good.replacen("vault ", "valut ", 1), "a name"),
         ];
         // A public key that is not a point or a key of the right shape is refused.
-        let public = key_line(4);
+        let public = key_line(3);
         let bad_key = format!("read-public-key {}", "00".repeat(1216));
         cases.push((
             good.replacen(&public, &bad_key, 1),

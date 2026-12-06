@@ -11,7 +11,6 @@ use bip39::{Language, Mnemonic};
 use x_wing::CryptoRng;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::hash::DedupKey;
 use crate::seal::ReadKey;
 
 /// The size of every key in this module, in bytes.
@@ -21,7 +20,6 @@ pub const PHRASE_WORDS: usize = 24;
 
 // The context strings of format.md 3.2.9, 3.3.3, 3.3.7 and 3.3.8. They are part
 // of the format: changing one changes every key that derives with it.
-const CTX_DEDUP_KEY: &str = "nilperit 2026-11-22 dedup-key";
 const CTX_WRITER_KEY: &str = "nilperit 2026-11-22 writer-key";
 const CTX_READ_KEY: &str = "nilperit 2026-11-22 read-key";
 const CTX_PACK_OBJECT: &str = "nilperit 2026-11-22 pack-object";
@@ -155,11 +153,6 @@ impl RootSeed {
         result
     }
 
-    /// The dedup key (format.md 3.2.9).
-    pub fn dedup_key(&self) -> DedupKey {
-        DedupKey::from_bytes(blake3::derive_key(CTX_DEDUP_KEY, &self.0))
-    }
-
     /// The writer key (format.md 3.2.9).
     pub fn writer_key(&self) -> WriterKey {
         WriterKey(blake3::derive_key(CTX_WRITER_KEY, &self.0))
@@ -276,7 +269,6 @@ mod tests {
         let root = RootSeed::from_bytes([1; 32]);
         let writer = root.writer_key();
         let keys = [
-            root.dedup_key().as_bytes().to_vec(),
             writer.as_bytes().to_vec(),
             root.read_key().as_bytes().to_vec(),
             writer.pack_object_key().as_bytes().to_vec(),

@@ -84,6 +84,12 @@ impl<T: Target> Vault<T> {
         })
     }
 
+    /// Opens a journal (the cipher suite `none`): a store with no key. A sealed store is refused,
+    /// because nothing can check its MAC.
+    pub async fn open_journal(target: T) -> Result<Self, VaultError> {
+        Self::open(target, crate::NoKeys).await
+    }
+
     /// Opens a pack of the vault (format.md 6.7.5, steps 1 to 4).
     pub async fn open_pack(&self, name: PackName) -> Result<Pack, PackOpenError> {
         Pack::open(&self.target, name, Some(&*self.keys)).await
@@ -459,11 +465,7 @@ mod tests {
     }
 
     fn node_keys(seed: &RootSeed) -> Keys {
-        Keys::for_node(
-            seed.writer_key(),
-            seed.read_key().public_key(),
-            &seed.dedup_key(),
-        )
+        Keys::for_node(seed.writer_key(), seed.read_key().public_key())
     }
 
     #[test]

@@ -1,14 +1,12 @@
-//! Tests against test vectors of the earlier design: the pack of the tag `v0-encrypted-poc`
-//! (keyed object IDs, the old header), and the keys and the vault config of A.9. Step 2 of the
-//! roadmap replaces the pack with A.8 of format.md. The keys of A.9.2 and A.9.3 are still
-//! those of format.md. The vectors were made with other implementations (the Python
-//! `blake3`, `mnemonic` and PyNaCl packages), not with this crate.
+//! Tests against the test vectors of format.md A.8 (a sealed pack), A.9 (keys and the config of a
+//! vault) and A.10 (the snapshot header file). The vectors are the files in
+//! `crates/fuzz/vectors`. They were made with other implementations (the Python `blake3`,
+//! `mnemonic` and PyNaCl packages), not with this crate.
 
 use std::convert::Infallible;
 
 use nilperit_crypto::{
-    AeadKey, CryptoRng, DedupKey, RootSeed, WriterKey, config_mac, decrypt, encrypt,
-    verify_config_mac,
+    AeadKey, CryptoRng, RootSeed, WriterKey, config_mac, decrypt, encrypt, verify_config_mac,
 };
 use x_wing::kem::common::rand_core::{TryCryptoRng, TryRng};
 
@@ -50,7 +48,6 @@ fn range32(start: u8) -> [u8; 32] {
 
 // ---- A.9: keys and the vault config
 const A9_WORDS: &str = "pass artist pottery enable foil fatigue pencil crystal produce grace hill garage arch sun solution note repeat saddle common install rookie gain wife theme";
-const A9_DEDUP: &str = "817539ea4e9be3fb2c37fc4e8772d525e485efa986ddef131fa2791e397c81fb";
 const A9_WRITER: &str = "602b54db5ed2a3c74b36a568b852de6a126d2dec9b1971ea7c1f3ec4cf422c6c";
 const A9_READ: &str = "e943a3cea78674c96b2354ec08caf3064ed001589a3919e75e59a4af2a333b77";
 const A9_CONFIG_MAC_KEY: &str = "b6de912a5d95d54c54ac2487914b5ab0a3976e70ea126ac390eb1e5569ee953f";
@@ -84,7 +81,6 @@ fn a9_recovery_phrase() {
 #[test]
 fn a9_keys_from_the_root_seed() {
     let root = a9_root();
-    assert_eq!(root.dedup_key().as_bytes(), &bytes32(A9_DEDUP));
     assert_eq!(root.writer_key().as_bytes(), &bytes32(A9_WRITER));
     assert_eq!(root.read_key().as_bytes(), &bytes32(A9_READ));
 }
@@ -152,14 +148,13 @@ fn a9_config_mac() {
     assert!(!verify_config_mac(&key, &bad, &mac));
 }
 
-// ---- The pack of the earlier design (408 bytes). The crypto crate does not read a header,
-// so the primitives work on it as before.
-const A8_PACK: &str = "894e504b0d0a1a0a2e000000a50100020003727863686163686132302d706f6c7931333035046b706c616365686f6c6465720566626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c2a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b5818c1144c0fd989adddcc5353d7ab9ab11c81e9e47dc98fba75147e3000000000000009d000000000000004e504b2d454e440a";
-const A8_CHUNK_ID: &str = "09c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e";
-const A8_CONTENT_ID: &str = "286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e";
+// ---- A.8: a sealed pack (412 bytes)
+const A8_PACK: &str = include_str!("../../fuzz/vectors/a08_5_sealed_pack.hex");
+const A8_CHUNK_ID: &str = "eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc985631";
+const A8_CONTENT_ID: &str = "844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed1";
 const A8_CHUNK_COMPRESSED: &str = "cb48cdc9c90700";
-const A8_CONTENT_STORED: &str = "a30002010102a40181582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e0205035820ba57c82d8e9d4648188e4ef7eac18ec0c841bd7f817d115e1ed84bc0c05cb20e0401";
-const A8_TABLE_PLAIN: &str = "a30003010102a1018287582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e016152183a182f676465666c61746505875820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e0261571869187a646e6f6e651852";
+const A8_CONTENT_STORED: &str = "a30002010102a401815820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc98563102050358204a78299d4c2faa8b13c997dccb26abdab9711c0c1c0a38ed991c0066fbbb81ac0401";
+const A8_TABLE_PLAIN: &str = "a30003010102a10182875820eb1ceee379bd9eb450f1fc36fcb3a39df0d426e93a2f01b3a0b8190cfc985631016152183e182f676465666c61746505875820844433e34cf4cd245beea9e39eace8d37f67f560821c3de9e5f88ca98dab6ed1026157186d187a646e6f6e651852";
 const A8_PACK_OBJECT_KEY: &str = "80f42359c8d9d1116b328bc1ff160b156b538c8a70d97e7a172ff6e85acab695";
 const A8_PACK_TABLE_KEY: &str = "3e270c1ce6008461ef7d7d2e9e6227e2a957be88a725a489b01c102567eab5a2";
 
@@ -182,7 +177,7 @@ fn a8() -> A8 {
         &bytes32(A8_PACK_TABLE_KEY)
     );
     A8 {
-        pack: hex(A8_PACK),
+        pack: hex(A8_PACK.trim()),
         pack_key: AeadKey::from_bytes(range32(0x40)),
         object_key: writer.pack_object_key(),
         table_key: writer.pack_table_key(),
@@ -196,20 +191,11 @@ fn object_aad(id: &str, type_id: u32) -> Vec<u8> {
 }
 
 // Positions in the pack (format.md A.8.4).
-const HEADER_END: usize = 58;
-const CHUNK: (usize, usize) = (58, 105);
-const CONTENT: (usize, usize) = (105, 227);
+const HEADER_END: usize = 62;
+const CHUNK: (usize, usize) = (62, 109);
+const CONTENT: (usize, usize) = (109, 231);
 // The trailer is: seal size (4 bytes), the seal (4 bytes), the packed object table.
-const TABLE: (usize, usize) = (227 + 8, 384);
-
-#[test]
-fn a8_object_ids_use_the_dedup_key() {
-    let keys = DedupKey::from_bytes(range32(0x00)).domain_keys();
-    let chunk_id = keys.object_id(1, b"hello");
-    assert_eq!(chunk_id.to_vec(), hex(A8_CHUNK_ID));
-    let content_id = keys.object_id(2, &hex(A8_CONTENT_STORED));
-    assert_eq!(content_id.to_vec(), hex(A8_CONTENT_ID));
-}
+const TABLE: (usize, usize) = (231 + 8, 388);
 
 #[test]
 fn a8_decrypts_every_packed_object_of_the_vector() {

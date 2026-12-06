@@ -15,7 +15,7 @@ use crate::progress::{Reporter, Status, with_reporter};
 use nilperit_format::SourceId;
 use nilperit_reader::{Snapshots, Vault};
 use nilperit_target_fs::FsTarget;
-use nilperit_writer::{Credential, source_id};
+use nilperit_writer::source_id;
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
@@ -38,7 +38,6 @@ pub fn run(
     // that no line of progress is between the rows.
     let (listing, warnings) = with_reporter(err, env.progress, |reporter| {
         let OpenVault {
-            seed,
             vault,
             index,
             snapshots,
@@ -50,9 +49,7 @@ pub fn run(
         };
 
         let selected = match (&args.name, by_id) {
-            (Some(name), _) => {
-                Some(source_id(&Credential::from_seed(&seed), name).ok_or(CliError::EmptyName)?)
-            }
+            (Some(name), _) => Some(source_id(name).ok_or(CliError::EmptyName)?),
             (None, id) => id,
         };
         let mut listing = Vec::new();

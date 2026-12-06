@@ -69,7 +69,6 @@ pub fn load_node_credential(
 /// A vault that is open for reading: with the keys of the recovery phrase, the index of
 /// its packs and its snapshot headers.
 pub struct OpenVault {
-    pub seed: RootSeed,
     pub vault: Vault<FsTarget>,
     pub index: PackIndex,
     pub snapshots: Snapshots,
@@ -99,7 +98,6 @@ pub fn open_vault(
     let snapshots =
         block_on(vault.read_snapshots()).map_err(|e| CliError::Vault(VaultError::Target(e)))?;
     Ok(OpenVault {
-        seed,
         vault,
         index,
         snapshots,

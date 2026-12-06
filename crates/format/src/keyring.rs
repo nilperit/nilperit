@@ -1,11 +1,10 @@
 //! The keys of a store, as the reader sees them (format.md 3.3).
 //!
 //! The reader does not link the crypto crate. It asks a [`Keyring`] to open the parts of a
-//! sealed store that are encrypted, and to make object IDs. The crypto crate implements the
-//! trait. A pack with the cipher suite `none` has nothing to open: the reader needs the
-//! keyring then only for the object IDs, which are keyed hashes until step 2 of the roadmap.
+//! sealed store that are encrypted. The crypto crate implements the trait. A pack with the
+//! cipher suite `none` has nothing to open, and the reader needs no keyring for a journal:
+//! the hashes of the format use no key (see [`crate::hash`]).
 
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -34,28 +33,11 @@ impl fmt::Display for KeyringError {
 
 impl core::error::Error for KeyringError {}
 
-/// A content hash that takes the plaintext in parts (format.md 5.3.1).
-pub trait ContentHasher {
-    /// Adds plaintext.
-    fn update(&mut self, data: &[u8]);
-    /// The hash of all plaintext so far.
-    fn finalize(&self) -> [u8; 32];
-}
-
 /// What a reader needs from the keys of a store.
 ///
 /// Every method gets the bytes that a file or a pack holds, and returns the plaintext. The
 /// associated data and the keys are the rules of format.md 3.3 and 6.7.
 pub trait Keyring {
-    /// The object ID of stored bytes with this type (format.md 4.7).
-    fn object_id(&self, object_type: u32, stored: &[u8]) -> [u8; 32];
-
-    /// The item key of an item (format.md 5.6.5), or `None` when a part is too large to hash.
-    fn item_key(&self, source_id: &[u8], native_id: &[u8]) -> Option<[u8; 32]>;
-
-    /// Starts a content hash (format.md 5.3.1).
-    fn content_hasher(&self) -> Box<dyn ContentHasher>;
-
     /// Opens the packed object table of a sealed pack (format.md 6.7.3.4). `header_hash` is
     /// the BLAKE3 hash of the header of the pack.
     fn open_table(&self, header_hash: &[u8; 32], packed: &[u8]) -> Result<Vec<u8>, KeyringError>;

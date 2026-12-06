@@ -55,10 +55,9 @@ impl<T: Target> Vault<T> {
         let id = &state.item_record;
         let stored = self.read_typed(index, id, ItemRecord::TYPE_ID).await?;
         let record = ItemRecord::decode(&stored).map_err(|e| ContentError::Invalid(*id, e))?;
-        let expected = self
-            .keys()
-            .item_key(record.source_id.as_bytes(), &record.native_id)
-            .ok_or(ContentError::Inconsistent("the native ID is too large"))?;
+        let expected =
+            nilperit_format::hash::item_key(record.source_id.as_bytes(), &record.native_id)
+                .map_err(|_| ContentError::Inconsistent("the native ID is too large"))?;
         if expected != *key.as_bytes() {
             return Err(ContentError::Inconsistent(
                 "the item key is not the key of the item record",
@@ -91,7 +90,7 @@ impl<T: Target> Vault<T> {
             .map_err(widen)?;
         let content = ContentObject::decode(&stored).map_err(|e| ContentError::Invalid(*id, e))?;
 
-        let mut hasher = self.keys().content_hasher();
+        let mut hasher = nilperit_format::ContentHasher::new();
         let mut total: u64 = 0;
         for chunk_id in &content.chunks {
             let chunk = self
@@ -179,10 +178,7 @@ mod tests {
     }
 
     fn content_hash(bytes: &[u8]) -> [u8; 32] {
-        let mut hasher = TestKeys::from_seed(&test_seed())
-            .dedup
-            .domain_keys()
-            .content_hasher();
+        let mut hasher = nilperit_format::ContentHasher::new();
         hasher.update(bytes);
         hasher.finalize()
     }
@@ -356,10 +352,7 @@ mod tests {
 
     fn item_key(record: &ItemRecord) -> ItemKey {
         ItemKey::from_bytes(
-            TestKeys::from_seed(&test_seed())
-                .dedup
-                .domain_keys()
-                .item_key(record.source_id.as_bytes(), &record.native_id)
+            nilperit_format::hash::item_key(record.source_id.as_bytes(), &record.native_id)
                 .unwrap(),
         )
     }

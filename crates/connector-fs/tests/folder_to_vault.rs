@@ -132,7 +132,7 @@ impl Setup {
         let mut rng = TestRng(1);
         block_on(create_vault(&target, &seed, &mut rng)).unwrap();
         let credential = Credential::from_seed(&seed);
-        let source = source_id(&credential, "photos").unwrap();
+        let source = source_id("photos").unwrap();
         Self {
             seed,
             target,
