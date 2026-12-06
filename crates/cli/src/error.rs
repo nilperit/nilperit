@@ -28,6 +28,8 @@ pub enum CliError {
     Store(StoreError),
     /// The configuration file of `run` cannot be used.
     Config(ConfigError),
+    /// `run` has no configuration file: no option and no variable.
+    NoConfig,
     /// The program cannot ask the system for the signals that stop it.
     Signal(String),
     /// The ID of a source is not 32 hexadecimal characters.
@@ -65,6 +67,9 @@ impl fmt::Display for CliError {
             ),
             Self::Store(e) => e.fmt(f),
             Self::Config(e) => e.fmt(f),
+            Self::NoConfig => f.write_str(
+                "no configuration file: name one with --config, or set NILPERIT_CONFIG",
+            ),
             Self::Signal(why) => write!(f, "cannot listen for the signals that stop the program: {why}"),
             Self::BadSourceId => f.write_str("a source ID is 32 hexadecimal characters"),
             Self::NoSuchSource => f.write_str("the journal has no source with that name or ID"),

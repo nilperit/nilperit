@@ -1,7 +1,8 @@
 //! `nilperit run`: a long-running process that backs up its sources into a journal on a
 //! schedule (ADR 0020).
 //!
-//! The process reads a configuration file (see [`crate::config`]), and runs each source when
+//! The process reads a configuration file (see [`crate::config`]): the one that `--config`
+//! names, or else the one that `NILPERIT_CONFIG` names. It runs each source when
 //! it is due: all of them at the start, and then one interval after the end of each run. It
 //! runs one source at a time. A run is the same as `nilperit sync`: it takes the writer lock of
 //! the journal, so no other run writes at the same time (format.md 8.6).
@@ -21,6 +22,7 @@ use super::sync::{SyncRequest, sync_folder};
 use crate::cli::RunArgs;
 use crate::config::{self, Config};
 use crate::display::time;
+use crate::environment::Environment;
 use crate::error::CliError;
 use crate::exec::block_on;
 use crate::schedule::{Next, Schedule};
@@ -41,10 +43,17 @@ const EXIT_STOPPED_AT_ONCE: i32 = 130;
 
 pub fn run<R: CryptoRng>(
     args: &RunArgs,
+    env: &Environment,
     err: &mut (dyn Write + Send),
     rng: &mut R,
 ) -> Result<ExitCode, CliError> {
-    let config = config::load(&args.config)?;
+    // The option is stronger than the variable.
+    let path = args
+        .config
+        .as_ref()
+        .or(env.config.as_ref())
+        .ok_or(CliError::NoConfig)?;
+    let config = config::load(path)?;
     // The journal must be there before the process waits for anything.
     block_on(Store::open_journal(FsTarget::new(&config.journal))).map_err(CliError::Store)?;
 

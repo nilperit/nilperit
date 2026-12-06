@@ -116,9 +116,10 @@ pub struct RestoreArgs {
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// The configuration file (TOML): the journal, and the sources with their intervals.
+    /// The configuration file (TOML): the journal, and the sources with their intervals. The
+    /// default is the file that the variable NILPERIT_CONFIG names.
     #[arg(long, value_name = "FILE")]
-    pub config: PathBuf,
+    pub config: Option<PathBuf>,
 
     /// Run each source one time and stop, for a job that something else schedules (cron or a
     /// timer). The exit code is 0, 3 when a run could not read some items, and 1 when a run

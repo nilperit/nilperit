@@ -3,6 +3,7 @@
 mod common;
 
 use common::{TempDir, block_on, env, init, nilperit, write};
+use nilperit_cli::Environment;
 use nilperit_reader::Store;
 use nilperit_target_fs::FsTarget;
 use std::fs;
@@ -120,8 +121,84 @@ fn a_configuration_that_is_not_valid_stops_the_program_before_any_run() {
         outcome.err
     );
 
-    // `--config` is required.
-    assert_eq!(nilperit(&["run"], &env(&dir)).code, ExitCode::from(2));
+    // No option and no variable: an error that says what to do.
+    let none = nilperit(&["run", "--once"], &env(&dir));
+    assert!(none.failed(), "{}", none.err);
+    assert!(none.err.contains("NILPERIT_CONFIG"), "{}", none.err);
+    assert!(none.err.contains("--config"), "{}", none.err);
+    // A wrong option is a usage error.
+    assert_eq!(
+        nilperit(&["run", "--no-such-flag"], &env(&dir)).code,
+        ExitCode::from(2)
+    );
+}
+
+#[test]
+fn the_variable_names_the_configuration_and_the_option_is_stronger() {
+    let dir = TempDir::new("run-variable");
+    let made = init(&dir, "journal");
+    let folder = dir.0.join("data");
+    write(&folder, "f", b"data");
+    let good = config(&dir, &made.journal, &folder, "");
+    let bad = dir.0.join("not-a-config.toml");
+    fs::write(&bad, "this is not toml").unwrap();
+
+    // The variable alone.
+    let from_variable = Environment {
+        config: Some(good.clone()),
+        ..Environment::default()
+    };
+    let outcome = nilperit(&["run", "--once"], &from_variable);
+    assert!(outcome.succeeded(), "{}", outcome.err);
+    assert_eq!(sources(&made.journal), 1);
+
+    // The option wins: the variable names a file that is not valid, and the run is fine.
+    let wrong_variable = Environment {
+        config: Some(bad.clone()),
+        ..Environment::default()
+    };
+    let outcome = nilperit(
+        &["run", "--once", "--config", good.to_str().unwrap()],
+        &wrong_variable,
+    );
+    assert!(outcome.succeeded(), "{}", outcome.err);
+    // And the other way: the option names a file that is not valid, the variable a good one.
+    let outcome = nilperit(
+        &["run", "--once", "--config", bad.to_str().unwrap()],
+        &from_variable,
+    );
+    assert!(outcome.failed(), "{}", outcome.err);
+}
+
+/// The program as a process reads the variable of its environment, and an empty one is none.
+#[test]
+fn the_program_reads_nilperit_config_from_its_environment() {
+    use std::process::Command;
+    let dir = TempDir::new("run-process-variable");
+    let made = init(&dir, "journal");
+    let folder = dir.0.join("data");
+    write(&folder, "f", b"data");
+    let file = config(&dir, &made.journal, &folder, "");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_nilperit"))
+        .args(["run", "--once"])
+        .env("NILPERIT_CONFIG", &file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(sources(&made.journal), 1);
+
+    let empty = Command::new(env!("CARGO_BIN_EXE_nilperit"))
+        .args(["run", "--once"])
+        .env("NILPERIT_CONFIG", "")
+        .output()
+        .unwrap();
+    assert_eq!(empty.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("no configuration file"));
 }
 
 /// A process that runs for a long time, and that the system tells to stop.

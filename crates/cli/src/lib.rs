@@ -61,7 +61,7 @@ pub fn run<R: CryptoRng>(
         Command::Sync(args) => commands::sync::run(&args, env, out, err, rng),
         Command::Ls(args) => commands::ls::run(&args, env, out, err),
         Command::Restore(args) => commands::restore::run(&args, env, out, err),
-        Command::Run(args) => commands::run::run(&args, err, rng),
+        Command::Run(args) => commands::run::run(&args, env, err, rng),
     };
     match result {
         Ok(code) => code,

@@ -5,6 +5,7 @@
 
 use crate::progress::ProgressMode;
 use std::io::IsTerminal;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// The surroundings of a run.
@@ -12,18 +13,24 @@ use std::time::Duration;
 pub struct Environment {
     /// How a command that takes time shows its progress, on the error output.
     pub progress: ProgressMode,
+    /// The configuration file that the person named in `NILPERIT_CONFIG`, for `nilperit run`.
+    /// The option `--config` is stronger. An empty value is no value.
+    pub config: Option<PathBuf>,
 }
 
 /// The time between two lines of progress when the error output is not a terminal.
 const HEARTBEAT: Duration = Duration::from_secs(30);
 
 impl Environment {
-    /// Reads the surroundings of the process: whether the error output is a terminal, and
-    /// `TERM`.
+    /// Reads the surroundings of the process: whether the error output is a terminal, `TERM`,
+    /// and `NILPERIT_CONFIG`.
     pub fn from_process() -> Self {
         let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
         Self {
             progress: progress_mode(std::io::stderr().is_terminal(), dumb),
+            config: std::env::var_os("NILPERIT_CONFIG")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
         }
     }
 }
