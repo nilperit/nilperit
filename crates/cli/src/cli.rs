@@ -30,6 +30,11 @@ pub enum Command {
     /// Restore the files of a source from a journal into a folder. It never overwrites a file
     /// that exists.
     Restore(RestoreArgs),
+
+    /// Run for a long time and back up the sources of a configuration file into a journal, each
+    /// one after its interval. The first Ctrl-C (or SIGTERM) finishes the current run and stops.
+    /// The second one stops at once.
+    Run(RunArgs),
 }
 
 #[derive(Debug, Args)]
@@ -107,4 +112,17 @@ pub struct RestoreArgs {
     /// Show the names of the items that were left alone or could not be restored.
     #[arg(short, long)]
     pub verbose: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// The configuration file (TOML): the journal, and the sources with their intervals.
+    #[arg(long, value_name = "FILE")]
+    pub config: PathBuf,
+
+    /// Run each source one time and stop, for a job that something else schedules (cron or a
+    /// timer). The exit code is 0, 3 when a run could not read some items, and 1 when a run
+    /// failed.
+    #[arg(long)]
+    pub once: bool,
 }

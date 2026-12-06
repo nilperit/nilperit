@@ -11,11 +11,14 @@
 
 mod cli;
 mod commands;
+mod config;
 mod display;
 mod environment;
 mod error;
 mod exec;
 mod progress;
+mod schedule;
+mod stop;
 
 pub use environment::Environment;
 pub use error::CliError;
@@ -58,6 +61,7 @@ pub fn run<R: CryptoRng>(
         Command::Sync(args) => commands::sync::run(&args, env, out, err, rng),
         Command::Ls(args) => commands::ls::run(&args, env, out, err),
         Command::Restore(args) => commands::restore::run(&args, env, out, err),
+        Command::Run(args) => commands::run::run(&args, err, rng),
     };
     match result {
         Ok(code) => code,

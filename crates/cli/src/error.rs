@@ -1,5 +1,6 @@
 //! The errors of the program. A message tells what went wrong. It never has keys or content.
 
+use crate::config::ConfigError;
 use nilperit_journal::{InitError, LockError, SyncError};
 use nilperit_reader::{JournalError, StoreError};
 use std::fmt;
@@ -25,6 +26,10 @@ pub enum CliError {
     Sync(SyncError),
     /// The journal cannot be opened.
     Store(StoreError),
+    /// The configuration file of `run` cannot be used.
+    Config(ConfigError),
+    /// The program cannot ask the system for the signals that stop it.
+    Signal(String),
     /// The ID of a source is not 32 hexadecimal characters.
     BadSourceId,
     /// The journal has no source with that name or ID.
@@ -59,6 +64,8 @@ impl fmt::Display for CliError {
                 "no valid journal config: the folder is not a journal, its config is damaged, or it is a sealed vault, which these commands cannot read",
             ),
             Self::Store(e) => e.fmt(f),
+            Self::Config(e) => e.fmt(f),
+            Self::Signal(why) => write!(f, "cannot listen for the signals that stop the program: {why}"),
             Self::BadSourceId => f.write_str("a source ID is 32 hexadecimal characters"),
             Self::NoSuchSource => f.write_str("the journal has no source with that name or ID"),
             Self::Journal(e) => write!(f, "the journal of the source cannot be read: {e}"),
@@ -83,6 +90,12 @@ impl std::error::Error for CliError {}
 impl From<InitError> for CliError {
     fn from(e: InitError) -> Self {
         Self::Init(e)
+    }
+}
+
+impl From<ConfigError> for CliError {
+    fn from(e: ConfigError) -> Self {
+        Self::Config(e)
     }
 }
 
