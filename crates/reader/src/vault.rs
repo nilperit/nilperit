@@ -87,7 +87,7 @@ impl<T: Target> Vault<T> {
 
     /// Opens a pack of the vault (format.md 6.7.5, steps 1 to 4).
     pub async fn open_pack(&self, name: PackName) -> Result<Pack, PackOpenError> {
-        Pack::open(&self.target, name, self.keys.writer()).await
+        Pack::open(&self.target, name, Some(self.keys.writer())).await
     }
 
     /// Reads an object of a pack and returns its stored bytes (format.md 6.7.5,

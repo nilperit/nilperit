@@ -19,7 +19,9 @@
 
 use crate::fixtures::{FixedRng, block_on, dedup_key, keys, writer_key};
 use nilperit_crypto::{ReadKey, ReadPublicKey, decrypt, encrypt, open_seal};
-use nilperit_format::pack::{FOOTER_SIZE, MAX_HEADER_SIZE};
+use nilperit_format::pack::{
+    CHECK_VALUE_SIZE, CipherSuite, FOOTER_SIZE, MAX_HEADER_SIZE, check_value,
+};
 use nilperit_format::{
     Compression, ContentObject, DeltaEntry, Envelope, Footer, Header, ItemRecord, KeyClass,
     LockFile, ObjectId, ObjectTable, ObjectTableEntry, PackClass, PackName, SnapshotHeader,
@@ -130,7 +132,14 @@ pub fn lock_file(data: &[u8]) {
 }
 
 pub fn object_table(data: &[u8]) {
-    decoder(data, ObjectTable::decode, |v| v.encode());
+    // A sealed pack and a pack with `none` have two shapes of entry.
+    for suite in [CipherSuite::Sealed, CipherSuite::None] {
+        decoder(
+            data,
+            |bytes| ObjectTable::decode(bytes, suite),
+            |value| value.encode(suite),
+        );
+    }
 }
 
 // ---- The parts of a pack ----
@@ -159,8 +168,17 @@ pub fn pack_parts(data: &[u8]) {
             assert_eq!(&footer.encode(), bytes, "a footer changed in a round trip");
         }
     }
-    if let Ok(trailer) = Trailer::decode(data) {
-        let encoded = Trailer::encode(trailer.seal, trailer.table)
+    if let Ok(trailer) = Trailer::decode(data, CipherSuite::Sealed) {
+        let encoded = Trailer::encode_sealed(trailer.seal, trailer.table)
+            .expect("a trailer that was decoded can be encoded");
+        assert_eq!(encoded, data, "a trailer changed in a round trip");
+    }
+    if let Ok(trailer) = Trailer::decode(data, CipherSuite::None) {
+        let check: [u8; CHECK_VALUE_SIZE] = trailer
+            .check
+            .try_into()
+            .expect("the check value has its size");
+        let encoded = Trailer::encode_plain(trailer.table, &check)
             .expect("a trailer that was decoded can be encoded");
         assert_eq!(encoded, data, "a trailer changed in a round trip");
     }
@@ -184,26 +202,38 @@ fn take<'a>(data: &mut &'a [u8], limit: usize, wide: bool) -> &'a [u8] {
 /// A pack with a body, a seal and an object table that the fuzzer makes, and that is valid
 /// in every other way (the tag of the table is right, and so are the header and the footer).
 ///
-/// The input is: the size of the body (2 bytes), the body, the size of the seal (1 byte),
-/// the seal, and the plaintext of the object table. The header is the header of A.8. So the
-/// parts of A.8 are a valid input, and with the nonce `03` the pack of A.8 is made exactly.
+/// The input is: the cipher suite (1 byte: an even number is sealed and an odd number is
+/// `none`), the size of the body (2 bytes), the body, the size of the seal (1 byte), the seal,
+/// and the plaintext of the object table. The header is the header of the vector of the pack.
+/// So the parts of the vector are a valid input, and with the nonce `03` the pack of the
+/// vector is made exactly. A pack with `none` has no seal (the seal bytes are not used) and
+/// gets the check value that its trailer needs.
 ///
 /// The pack must open or be refused. When it opens, the rules of a pack hold, and every
 /// object can be read or refused: no panic.
 pub fn pack_with_table(data: &[u8]) {
-    let mut rest = data;
+    let Some((mode, mut rest)) = data.split_first() else {
+        return;
+    };
+    let suite = if mode % 2 == 0 {
+        CipherSuite::Sealed
+    } else {
+        CipherSuite::None
+    };
     let body = take(&mut rest, MAX_BYTES, true);
     let seal = take(&mut rest, 4096, false);
     let table = rest;
 
-    let file = pack_file(body, seal, table);
+    let file = pack_file(suite, body, seal, table);
     let name = PackName::from_bytes(*blake3::hash(&file).as_bytes());
     let target = MemoryTarget::new();
     target.insert(&pack_path(&name), file);
 
-    let Ok(pack) = block_on(Pack::open(&target, name, &writer_key())) else {
+    let writer = writer_key();
+    let Ok(pack) = block_on(Pack::open(&target, name, Some(&writer))) else {
         return;
     };
+    assert_eq!(pack.header().cipher_suite, suite);
     // The rules that `open` checks, checked again from the outside (format.md 6.7.3.5).
     let mut position = pack.header_len() as u64;
     for entry in &pack.table().entries {
@@ -211,17 +241,25 @@ pub fn pack_with_table(data: &[u8]) {
             entry.offset, position,
             "objects are not in order without gaps"
         );
-        assert!(
-            entry.packed_size >= 40,
-            "a packed object is smaller than nonce and tag"
-        );
-        position += u64::from(entry.packed_size);
-        if entry.key_class == KeyClass::R {
-            assert!(
-                !pack.seal().is_empty(),
-                "an R object in a pack without a seal"
-            );
+        match (suite, entry.key_class) {
+            (CipherSuite::Sealed, Some(class)) => {
+                assert!(
+                    entry.packed_size >= 40,
+                    "a packed object is smaller than nonce and tag"
+                );
+                if class == KeyClass::R {
+                    assert!(
+                        !pack.seal().is_empty(),
+                        "an R object in a pack without a seal"
+                    );
+                }
+            }
+            (CipherSuite::None, None) => {
+                assert!(pack.seal().is_empty(), "a pack with `none` has a seal");
+            }
+            _ => panic!("the key class does not fit the cipher suite"),
         }
+        position += u64::from(entry.packed_size);
     }
     assert_eq!(
         position,
@@ -236,20 +274,28 @@ pub fn pack_with_table(data: &[u8]) {
 }
 
 /// The bytes of a pack with this body, seal and plaintext of the object table. The header is
-/// the one of A.8: a data pack with the key encapsulation name `placeholder`.
-pub fn pack_file(body: &[u8], seal: &[u8], table: &[u8]) -> Vec<u8> {
-    let header = Header::new(PackClass::Data, Some("placeholder".into()))
+/// the one of the vector of the pack: a data pack. A pack with `none` has no seal: `seal` is
+/// not used.
+pub fn pack_file(suite: CipherSuite, body: &[u8], seal: &[u8], table: &[u8]) -> Vec<u8> {
+    let header = Header::new(PackClass::Data, suite)
         .encode()
         .expect("a header");
-    let header_hash = *blake3::hash(&header).as_bytes();
-    let packed_table = encrypt(
-        &writer_key().pack_table_key(),
-        &header_hash,
-        table,
-        &mut FixedRng(0x03),
-    )
-    .expect("the table encrypts");
-    let trailer = Trailer::encode(seal, &packed_table).expect("a trailer");
+    let trailer = match suite {
+        CipherSuite::Sealed => {
+            let header_hash = *blake3::hash(&header).as_bytes();
+            let packed_table = encrypt(
+                &writer_key().pack_table_key(),
+                &header_hash,
+                table,
+                &mut FixedRng(0x03),
+            )
+            .expect("the table encrypts");
+            Trailer::encode_sealed(seal, &packed_table).expect("a trailer")
+        }
+        CipherSuite::None => {
+            Trailer::encode_plain(table, &check_value(&header, table)).expect("a trailer")
+        }
+    };
     let footer = Footer {
         trailer_offset: (header.len() + body.len()) as u64,
         trailer_size: u32::try_from(trailer.len()).expect("a trailer is small"),
@@ -296,70 +342,89 @@ pub fn pack_with_object(data: &[u8]) {
             .object_id(object_type, expected.as_deref().unwrap_or(b"no such bytes")),
     );
 
-    // The packed object: the bytes of the fuzzer, encrypted with the key of a W object.
-    let mut aad = [0u8; 36];
-    aad[..32].copy_from_slice(id.as_bytes());
-    aad[32..].copy_from_slice(&object_type.to_le_bytes());
-    let packed_object = encrypt(
-        &writer_key().pack_object_key(),
-        &aad,
-        packed,
-        &mut FixedRng(0x02),
-    )
-    .expect("the object encrypts");
+    // The same object in a sealed pack (the bytes of the fuzzer, encrypted with the key of a W
+    // object) and in a pack with `none` (the bytes of the fuzzer as they are).
+    for suite in [CipherSuite::Sealed, CipherSuite::None] {
+        let (packed_object, key_class) = match suite {
+            CipherSuite::Sealed => {
+                let mut aad = [0u8; 36];
+                aad[..32].copy_from_slice(id.as_bytes());
+                aad[32..].copy_from_slice(&object_type.to_le_bytes());
+                let encrypted = encrypt(
+                    &writer_key().pack_object_key(),
+                    &aad,
+                    packed,
+                    &mut FixedRng(0x02),
+                )
+                .expect("the object encrypts");
+                (encrypted, Some(KeyClass::W))
+            }
+            CipherSuite::None => (packed.to_vec(), None),
+        };
 
-    let header = Header::new(PackClass::Data, None)
-        .encode()
-        .expect("a header");
-    let table = ObjectTable {
-        entries: vec![ObjectTableEntry {
-            object_id: id,
-            object_type,
-            key_class: KeyClass::W,
-            offset: header.len() as u64,
-            packed_size: u32::try_from(packed_object.len()).expect("small"),
-            compression: if deflate {
-                Compression::Deflate
-            } else {
-                Compression::None
-            },
-            unpacked_size: u32::try_from(unpacked_size).expect("a u16"),
-        }],
-    };
-    let header_hash = *blake3::hash(&header).as_bytes();
-    let packed_table = encrypt(
-        &writer_key().pack_table_key(),
-        &header_hash,
-        &table.encode().expect("a table"),
-        &mut FixedRng(0x03),
-    )
-    .expect("the table encrypts");
-    let trailer = Trailer::encode(&[], &packed_table).expect("a trailer");
-    let mut file = header.clone();
-    file.extend_from_slice(&packed_object);
-    let footer = Footer {
-        trailer_offset: file.len() as u64,
-        trailer_size: u32::try_from(trailer.len()).expect("small"),
-        format_version: 0,
-    };
-    file.extend_from_slice(&trailer);
-    file.extend_from_slice(&footer.encode());
+        let header = Header::new(PackClass::Data, suite)
+            .encode()
+            .expect("a header");
+        let table = ObjectTable {
+            entries: vec![ObjectTableEntry {
+                object_id: id,
+                object_type,
+                key_class,
+                offset: header.len() as u64,
+                packed_size: u32::try_from(packed_object.len()).expect("small"),
+                compression: if deflate {
+                    Compression::Deflate
+                } else {
+                    Compression::None
+                },
+                unpacked_size: u32::try_from(unpacked_size).expect("a u16"),
+            }],
+        };
+        let plain_table = table.encode(suite).expect("a table");
+        let trailer = match suite {
+            CipherSuite::Sealed => {
+                let header_hash = *blake3::hash(&header).as_bytes();
+                let packed_table = encrypt(
+                    &writer_key().pack_table_key(),
+                    &header_hash,
+                    &plain_table,
+                    &mut FixedRng(0x03),
+                )
+                .expect("the table encrypts");
+                Trailer::encode_sealed(&[], &packed_table).expect("a trailer")
+            }
+            CipherSuite::None => {
+                Trailer::encode_plain(&plain_table, &check_value(&header, &plain_table))
+                    .expect("a trailer")
+            }
+        };
+        let mut file = header.clone();
+        file.extend_from_slice(&packed_object);
+        let footer = Footer {
+            trailer_offset: file.len() as u64,
+            trailer_size: u32::try_from(trailer.len()).expect("small"),
+            format_version: 0,
+        };
+        file.extend_from_slice(&trailer);
+        file.extend_from_slice(&footer.encode());
 
-    let name = PackName::from_bytes(*blake3::hash(&file).as_bytes());
-    let target = MemoryTarget::new();
-    target.insert(&pack_path(&name), file);
-    let pack = block_on(Pack::open(&target, name, &writer_key())).expect("the pack opens");
-    let read = block_on(pack.read_object(&target, &id, object_type, &keys()));
-    match (read, expected) {
-        (Ok(stored), Some(expected)) => assert_eq!(
-            stored, expected,
-            "the stored bytes are not the bytes of the stream"
-        ),
-        (Err(_), None) => {}
-        (Ok(_), None) => {
-            panic!("the reader accepted an object that an independent decompression refuses")
+        let name = PackName::from_bytes(*blake3::hash(&file).as_bytes());
+        let target = MemoryTarget::new();
+        target.insert(&pack_path(&name), file);
+        let writer = writer_key();
+        let pack = block_on(Pack::open(&target, name, Some(&writer))).expect("the pack opens");
+        let read = block_on(pack.read_object(&target, &id, object_type, &keys()));
+        match (read, expected.clone()) {
+            (Ok(stored), Some(expected)) => assert_eq!(
+                stored, expected,
+                "the stored bytes are not the bytes of the stream"
+            ),
+            (Err(_), None) => {}
+            (Ok(_), None) => {
+                panic!("the reader accepted an object that an independent decompression refuses")
+            }
+            (Err(e), Some(_)) => panic!("the reader refused an object that is valid: {e}"),
         }
-        (Err(e), Some(_)) => panic!("the reader refused an object that is valid: {e}"),
     }
 }
 

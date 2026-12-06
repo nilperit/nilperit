@@ -1,5 +1,7 @@
-//! Tests against the test vectors of format.md A.8 (a pack) and A.9 (keys and the
-//! vault config). The vectors were made with other implementations (the Python
+//! Tests against test vectors of the earlier design: the pack of the tag `v0-encrypted-poc`
+//! (keyed object IDs, the old header), and the keys and the vault config of A.9. Step 2 of the
+//! roadmap replaces the pack with A.8 of format.md. The keys of A.9.2 and A.9.3 are still
+//! those of format.md. The vectors were made with other implementations (the Python
 //! `blake3`, `mnemonic` and PyNaCl packages), not with this crate.
 
 use std::convert::Infallible;
@@ -123,7 +125,8 @@ fn a9_config_mac() {
     assert!(!verify_config_mac(&key, &bad, &mac));
 }
 
-// ---- A.8: a pack (408 bytes)
+// ---- The pack of the earlier design (408 bytes). The crypto crate does not read a header,
+// so the primitives work on it as before.
 const A8_PACK: &str = "894e504b0d0a1a0a2e000000a50100020003727863686163686132302d706f6c7931333035046b706c616365686f6c6465720566626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c2a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b5818c1144c0fd989adddcc5353d7ab9ab11c81e9e47dc98fba75147e3000000000000009d000000000000004e504b2d454e440a";
 const A8_CHUNK_ID: &str = "09c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e";
 const A8_CONTENT_ID: &str = "286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e";

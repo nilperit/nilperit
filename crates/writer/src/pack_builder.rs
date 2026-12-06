@@ -1,18 +1,19 @@
 //! Building a pack (format.md 6.7).
 //!
-//! A [`PackBuilder`] takes stored objects, one by one, and encrypts them into the
-//! body of a pack. [`PackBuilder::finish`] writes the header, the object table, the
-//! seal and the footer, and gives the bytes of the whole pack and its name.
+//! A [`PackBuilder`] takes stored objects, one by one, and puts them into the body of a
+//! pack: encrypted in a sealed pack, and as they are in a pack with the cipher suite `none`.
+//! [`PackBuilder::finish`] writes the header, the object table, the seal (sealed pack) or
+//! the check value (pack with `none`), and the footer, and gives the bytes of the whole pack
+//! and its name.
 //!
 //! The builder does not decide how big a pack is, or which objects go together
 //! (format.md 6.1, 6.2). The caller reads [`PackBuilder::len`] and finishes the
 //! pack when it is big enough.
 
 use crate::credential::Credential;
-use nilperit_crypto::seal::KEM_NAME;
 use nilperit_crypto::{AeadKey, CryptoRng, SealError, encrypt, seal_pack_key};
 use nilperit_format::MAX_OBJECT_SIZE;
-use nilperit_format::pack::PACKED_OBJECT_OVERHEAD;
+use nilperit_format::pack::{CipherSuite, PACKED_OBJECT_OVERHEAD, check_value};
 use nilperit_format::{
     Compression, Footer, Header, KeyClass, ObjectId, ObjectTable, ObjectTableEntry, PackClass,
     PackError, PackName, Trailer,
@@ -82,6 +83,7 @@ pub struct BuiltPack {
 pub struct PackBuilder<'a> {
     credential: &'a Credential,
     class: PackClass,
+    suite: CipherSuite,
     // The key of R objects. It exists after the first R object.
     pack_key: Option<AeadKey>,
     body: Vec<u8>,
@@ -92,11 +94,19 @@ pub struct PackBuilder<'a> {
 }
 
 impl<'a> PackBuilder<'a> {
-    /// Starts an empty pack of a class.
+    /// Starts an empty sealed pack of a class.
     pub fn new(credential: &'a Credential, class: PackClass) -> Self {
+        Self::with_suite(credential, class, CipherSuite::Sealed)
+    }
+
+    /// Starts an empty pack of a class with this cipher suite. A pack with `none` stores the
+    /// objects as they are, with no key. The credential still makes the object IDs in this
+    /// step of the roadmap (they are keyed hashes until step 2).
+    pub fn with_suite(credential: &'a Credential, class: PackClass, suite: CipherSuite) -> Self {
         Self {
             credential,
             class,
+            suite,
             pack_key: None,
             body: Vec::new(),
             entries: Vec::new(),
@@ -156,27 +166,35 @@ impl<'a> PackBuilder<'a> {
         };
         let to_encrypt = compressed.as_deref().unwrap_or(stored);
 
-        let key = match key_class {
-            KeyClass::W => self.credential.writer().pack_object_key(),
-            KeyClass::R => {
-                let pack_key = self.pack_key.get_or_insert_with(|| AeadKey::generate(rng));
-                AeadKey::from_bytes(*pack_key.as_bytes())
+        let packed = match self.suite {
+            CipherSuite::Sealed => {
+                let key = match key_class {
+                    KeyClass::W => self.credential.writer().pack_object_key(),
+                    KeyClass::R => {
+                        let pack_key = self.pack_key.get_or_insert_with(|| AeadKey::generate(rng));
+                        AeadKey::from_bytes(*pack_key.as_bytes())
+                    }
+                };
+                let mut aad = [0u8; 36];
+                aad[..32].copy_from_slice(id.as_bytes());
+                aad[32..].copy_from_slice(&object_type.to_le_bytes());
+                let packed =
+                    encrypt(&key, &aad, to_encrypt, rng).map_err(|_| BuildError::Encryption)?;
+                debug_assert_eq!(
+                    packed.len(),
+                    to_encrypt.len() + PACKED_OBJECT_OVERHEAD as usize
+                );
+                packed
             }
+            // A pack with `none`: the packed bytes are the compressed bytes.
+            CipherSuite::None => to_encrypt.to_vec(),
         };
-        let mut aad = [0u8; 36];
-        aad[..32].copy_from_slice(id.as_bytes());
-        aad[32..].copy_from_slice(&object_type.to_le_bytes());
-        let packed = encrypt(&key, &aad, to_encrypt, rng).map_err(|_| BuildError::Encryption)?;
         let packed_size = object_size(packed.len())?;
-        debug_assert_eq!(
-            packed_size,
-            to_encrypt.len() as u32 + PACKED_OBJECT_OVERHEAD
-        );
 
         self.entries.push(ObjectTableEntry {
             object_id: id,
             object_type,
-            key_class,
+            key_class: (self.suite == CipherSuite::Sealed).then_some(key_class),
             offset: self.body.len() as u64,
             packed_size,
             compression,
@@ -187,25 +205,24 @@ impl<'a> PackBuilder<'a> {
         Ok(id)
     }
 
-    /// Writes the header, the object table, the seal and the footer.
+    /// Writes the header, the object table, the seal (sealed pack) or the check value (pack
+    /// with `none`), and the footer.
     ///
     /// A pack without objects is valid (format.md 6.7.3.6).
     pub fn finish<R: CryptoRng>(self, rng: &mut R) -> Result<BuiltPack, BuildError> {
-        let has_r = self.pack_key.is_some();
-        // The header has the name of the seal algorithm only when the pack has a seal.
-        let kem = has_r.then(|| KEM_NAME.into());
-        let header = Header::new(self.class, kem).encode()?;
+        // The header names the cipher suite. A sealed pack without R objects has no seal.
+        let header = Header::new(self.class, self.suite).encode()?;
         let header_hash = *blake3::hash(&header).as_bytes();
 
-        let seal = match &self.pack_key {
-            Some(pack_key) => seal_pack_key(
+        let seal = match (&self.pack_key, self.suite) {
+            (Some(pack_key), CipherSuite::Sealed) => seal_pack_key(
                 self.credential.read_public_key(),
                 pack_key,
                 &header_hash,
                 rng,
             )
             .map_err(BuildError::Seal)?,
-            None => Vec::new(),
+            _ => Vec::new(),
         };
 
         // The offsets of the table count from the start of the file.
@@ -226,15 +243,23 @@ impl<'a> PackBuilder<'a> {
 
         let table = ObjectTable { entries };
         // The checks that a reader makes (format.md 6.7.3.5), before anything is written.
-        table.validate(header.len(), trailer_offset, seal.len())?;
-        let packed_table = encrypt(
-            &self.credential.writer().pack_table_key(),
-            &header_hash,
-            &table.encode()?,
-            rng,
-        )
-        .map_err(|_| BuildError::Encryption)?;
-        let trailer = Trailer::encode(&seal, &packed_table)?;
+        table.validate(header.len(), trailer_offset, seal.len(), self.suite)?;
+        let plain_table = table.encode(self.suite)?;
+        let trailer = match self.suite {
+            CipherSuite::Sealed => {
+                let packed_table = encrypt(
+                    &self.credential.writer().pack_table_key(),
+                    &header_hash,
+                    &plain_table,
+                    rng,
+                )
+                .map_err(|_| BuildError::Encryption)?;
+                Trailer::encode_sealed(&seal, &packed_table)?
+            }
+            CipherSuite::None => {
+                Trailer::encode_plain(&plain_table, &check_value(&header, &plain_table))?
+            }
+        };
         let footer = Footer {
             trailer_offset,
             trailer_size: u32::try_from(trailer.len()).map_err(|_| BuildError::TooLarge)?,
@@ -286,8 +311,8 @@ mod tests {
         let seed = seed();
         let target = MemoryTarget::new();
         target.insert(&pack_path(&pack.name), pack.bytes.clone());
-        let opened =
-            block_on(Pack::open(&target, pack.name, &seed.writer_key())).expect("the pack opens");
+        let opened = block_on(Pack::open(&target, pack.name, Some(&seed.writer_key())))
+            .expect("the pack opens");
         (target, opened, Keys::from_seed(&seed))
     }
 
@@ -353,10 +378,10 @@ mod tests {
         assert_eq!(
             classes,
             [
-                (CHUNK, KeyClass::R),
-                (CONTENT_OBJECT, KeyClass::W),
-                (ITEM_RECORD, KeyClass::R),
-                (DELTA_ENTRY, KeyClass::W),
+                (CHUNK, Some(KeyClass::R)),
+                (CONTENT_OBJECT, Some(KeyClass::W)),
+                (ITEM_RECORD, Some(KeyClass::R)),
+                (DELTA_ENTRY, Some(KeyClass::W)),
             ]
         );
     }
@@ -433,7 +458,8 @@ mod tests {
             .unwrap();
         let (target, opened, keys) = open(&builder.finish(&mut rng).unwrap());
         assert!(opened.seal().is_empty());
-        assert_eq!(opened.header().key_encapsulation, None);
+        // The header names the cipher suite whatever the objects are.
+        assert_eq!(opened.header().cipher_suite, CipherSuite::Sealed);
         assert_eq!(
             read(&target, &opened, &keys, &id, CONTENT_OBJECT).unwrap(),
             b"only W"
@@ -449,7 +475,7 @@ mod tests {
         let pack = builder.finish(&mut rng).unwrap();
         let (target, opened, keys) = open(&pack);
         assert_eq!(opened.seal().len(), nilperit_crypto::seal::SEAL_SIZE);
-        assert_eq!(opened.header().key_encapsulation.as_deref(), Some(KEM_NAME));
+        assert_eq!(opened.header().cipher_suite, CipherSuite::Sealed);
         assert_eq!(opened.header().class, PackClass::Metadata);
         // A reader with another read key cannot open the R object.
         let other = RootSeed::from_bytes([8; 32]);
@@ -466,6 +492,74 @@ mod tests {
             read(&target, &opened, &keys, &id, CHUNK).unwrap(),
             b"secret"
         );
+    }
+
+    #[test]
+    fn a_pack_with_none_stores_the_objects_as_they_are_and_needs_no_key_to_open() {
+        let credential = Credential::from_seed(&seed());
+        let mut rng = TestRng::new(11);
+        let mut builder = PackBuilder::with_suite(&credential, PackClass::Data, CipherSuite::None);
+        let chunk = builder.add(CHUNK, b"secret", false, &mut rng).unwrap();
+        let content = builder
+            .add(CONTENT_OBJECT, &repetitive(), true, &mut rng)
+            .unwrap();
+        let pack = builder.finish(&mut rng).unwrap();
+
+        // The bytes of a stored object are in the pack: there is no encryption.
+        assert!(
+            pack.bytes
+                .windows(b"secret".len())
+                .any(|window| window == b"secret")
+        );
+
+        let seed = seed();
+        let target = MemoryTarget::new();
+        target.insert(&pack_path(&pack.name), pack.bytes.clone());
+        let opened = block_on(Pack::open(&target, pack.name, None)).expect("the pack opens");
+        assert_eq!(opened.header().cipher_suite, CipherSuite::None);
+        assert!(opened.seal().is_empty());
+        assert!(
+            opened
+                .table()
+                .entries
+                .iter()
+                .all(|entry| entry.key_class.is_none())
+        );
+        let keys = Keys::from_seed(&seed);
+        assert_eq!(
+            read(&target, &opened, &keys, &chunk, CHUNK).unwrap(),
+            b"secret"
+        );
+        assert_eq!(
+            read(&target, &opened, &keys, &content, CONTENT_OBJECT).unwrap(),
+            repetitive()
+        );
+        // An object has the same ID in a pack with `none` and in a sealed pack.
+        let mut sealed = PackBuilder::new(&credential, PackClass::Data);
+        assert_eq!(
+            sealed.add(CHUNK, b"secret", false, &mut rng).unwrap(),
+            chunk
+        );
+        // A pack with `none` is smaller: no nonce, no tag, no seal.
+        let sealed = sealed.finish(&mut rng).unwrap();
+        assert!(pack.bytes.len() < sealed.bytes.len());
+    }
+
+    #[test]
+    fn a_pack_with_none_is_the_same_for_the_same_objects() {
+        // Nothing is random in a pack with `none`: the bytes depend only on the objects.
+        let credential = Credential::from_seed(&seed());
+        let build = |seed: u64| {
+            let mut rng = TestRng::new(seed);
+            let mut builder =
+                PackBuilder::with_suite(&credential, PackClass::Data, CipherSuite::None);
+            builder.add(CHUNK, b"a", true, &mut rng).unwrap();
+            builder.add(CONTENT_OBJECT, b"b", false, &mut rng).unwrap();
+            builder.finish(&mut rng).unwrap()
+        };
+        let (a, b) = (build(1), build(2));
+        assert_eq!(a.bytes, b.bytes);
+        assert_eq!(a.name, b.name);
     }
 
     #[test]
@@ -501,9 +595,10 @@ mod tests {
 
     #[test]
     fn makes_the_body_of_the_appendix_pack() {
-        // Format.md A.8, made with other software. The keys and the nonces are
-        // those of A.8.2. The header, the seal and the table differ, because A.8
-        // has a placeholder seal. The objects must be the same.
+        // The pack of the earlier design (keyed object IDs), made with other software. The
+        // keys and the nonces are those of A.8.2. The header, the seal and the table differ,
+        // because the vector has a placeholder seal and the old header. The objects must be
+        // the same. Step 2 of the roadmap adopts A.8 of format.md.
         let dedup = DedupKey::from_bytes(std::array::from_fn(|i| i as u8));
         let writer = WriterKey::from_bytes(std::array::from_fn(|i| 0x20 + i as u8));
         let credential = Credential::new(&dedup, writer, seed().read_key().public_key());

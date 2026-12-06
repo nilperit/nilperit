@@ -1,9 +1,9 @@
 //! Opening a pack (format.md 6.7.5, steps 1 to 4).
 //!
 //! `Pack::open` reads the parts of a pack that tell what is in it: the footer,
-//! the header, and the trailer. It needs only the writer key, so a node can use
-//! it too. It does not read the objects, and it does not open the seal. A pack
-//! with a damaged seal still gives its W objects.
+//! the header, and the trailer. A sealed pack needs the writer key, so a vault can use
+//! it too. A pack with the cipher suite `none` needs no key. It does not read the objects,
+//! and it does not open the seal. A pack with a damaged seal still gives its W objects.
 //!
 //! It does not check the name of the pack against the hash of the file, because
 //! that needs a read of the whole file. The tags check every part that a reader
@@ -14,9 +14,9 @@ use crate::layout::pack_path;
 use crate::target::{Target, TargetError};
 use alloc::vec::Vec;
 use core::fmt;
-use nilperit_crypto::seal::KEM_NAME;
 use nilperit_crypto::{AeadKey, SealError, WriterKey, decrypt, open_seal};
 use nilperit_format::pack::FOOTER_SIZE;
+use nilperit_format::pack::{CipherSuite, check_value};
 use nilperit_format::{
     Compression, Footer, Header, KeyClass, ObjectId, ObjectTable, ObjectTableEntry, PackError,
     PackName, Trailer,
@@ -32,6 +32,10 @@ pub enum PackOpenError {
     /// The tag of the object table is not correct: the pack is damaged, or it
     /// belongs to another vault.
     NotAuthentic,
+    /// The check value of a pack with `none` is not correct: the pack is damaged.
+    BadCheckValue,
+    /// The pack is sealed, and the caller gave no writer key.
+    NeedsWriterKey,
 }
 
 impl fmt::Display for PackOpenError {
@@ -40,6 +44,8 @@ impl fmt::Display for PackOpenError {
             Self::Target(e) => e.fmt(f),
             Self::Format(e) => e.fmt(f),
             Self::NotAuthentic => f.write_str("the object table of the pack is not authentic"),
+            Self::BadCheckValue => f.write_str("the check value of the pack is not correct"),
+            Self::NeedsWriterKey => f.write_str("the pack is sealed and needs the writer key"),
         }
     }
 }
@@ -137,10 +143,14 @@ pub struct Pack {
 
 impl Pack {
     /// Opens the pack with this name.
+    ///
+    /// A sealed pack needs the writer key (`writer` is `None` for a pack with `none`, which
+    /// has no key). A pack with a cipher suite that needs a key, and no key, is
+    /// `NeedsWriterKey`.
     pub async fn open<T: Target>(
         target: &T,
         name: PackName,
-        writer: &WriterKey,
+        writer: Option<&WriterKey>,
     ) -> Result<Self, PackOpenError> {
         let path = pack_path(&name);
         let file_size = target.len(&path).await?;
@@ -169,14 +179,27 @@ impl Pack {
         let trailer_bytes = target
             .read_range(&path, footer.trailer_offset..trailer_end)
             .await?;
-        let trailer = Trailer::decode(&trailer_bytes)?;
+        let suite = header.cipher_suite;
+        let trailer = Trailer::decode(&trailer_bytes, suite)?;
 
-        // 4. The object table. Its tag authenticates the header as well.
+        // 4. The object table. In a sealed pack its tag authenticates the header as well. In a
+        // pack with `none` the check value covers the header and the table.
         let header_hash = *blake3::hash(&header_bytes).as_bytes();
-        let plain = decrypt(&writer.pack_table_key(), &header_hash, trailer.table)
-            .map_err(|_| PackOpenError::NotAuthentic)?;
-        let table = ObjectTable::decode(&plain)?;
-        table.validate(header_len, footer.trailer_offset, trailer.seal.len())?;
+        let plain = match suite {
+            CipherSuite::Sealed => {
+                let writer = writer.ok_or(PackOpenError::NeedsWriterKey)?;
+                decrypt(&writer.pack_table_key(), &header_hash, trailer.table)
+                    .map_err(|_| PackOpenError::NotAuthentic)?
+            }
+            CipherSuite::None => {
+                if trailer.check != check_value(&header_bytes, trailer.table) {
+                    return Err(PackOpenError::BadCheckValue);
+                }
+                trailer.table.to_vec()
+            }
+        };
+        let table = ObjectTable::decode(&plain, suite)?;
+        table.validate(header_len, footer.trailer_offset, trailer.seal.len(), suite)?;
 
         Ok(Self {
             name,
@@ -222,16 +245,25 @@ impl Pack {
             .read_range(&pack_path(&self.name), entry.offset..end)
             .await?;
 
-        let key = match entry.key_class {
-            KeyClass::W => keys.writer().pack_object_key(),
-            KeyClass::R => self.open_pack_key(keys)?,
-        };
-        let compressed = decrypt(&key, &associated_data(entry), &packed)
-            .map_err(|_| ObjectReadError::NotAuthentic)?;
         // The most that the reader holds at one time is two copies of an object of the
         // limit (format.md 6.7.6): the packed bytes and the decrypted bytes, and then
-        // the decrypted bytes and the unpacked bytes.
-        drop(packed);
+        // the decrypted bytes and the unpacked bytes. So the packed bytes go as soon as they
+        // are decrypted.
+        let compressed = match entry.key_class {
+            Some(class) => {
+                let key = match class {
+                    KeyClass::W => keys.writer().pack_object_key(),
+                    KeyClass::R => self.open_pack_key(keys)?,
+                };
+                let decrypted = decrypt(&key, &associated_data(entry), &packed)
+                    .map_err(|_| ObjectReadError::NotAuthentic)?;
+                drop(packed);
+                decrypted
+            }
+            // A pack with `none`: the packed bytes are the compressed bytes. The object ID,
+            // checked below, finds damage.
+            None => packed,
+        };
 
         let stored = match entry.compression {
             Compression::None => compressed,
@@ -253,7 +285,7 @@ impl Pack {
     /// Opens the sealed pack key (format.md 3.3.2.3).
     fn open_pack_key(&self, keys: &Keys) -> Result<AeadKey, ObjectReadError> {
         let read = keys.read().ok_or(ObjectReadError::NoReadKey)?;
-        if self.header.key_encapsulation.as_deref() != Some(KEM_NAME) {
+        if self.header.cipher_suite != CipherSuite::Sealed {
             return Err(ObjectReadError::UnknownAlgorithm);
         }
         open_seal(read, &self.seal, &self.header_hash).map_err(ObjectReadError::Seal)
@@ -300,11 +332,13 @@ mod tests {
     use alloc::vec;
     use nilperit_format::{Compression, KeyClass, PackClass};
 
-    // The pack of format.md A.8.5 (408 bytes), made with other software. Its
-    // writer key is the 32 bytes `20 21 ... 3f` (A.8.2).
-    const PACK_HEX: &str = "894e504b0d0a1a0a2e000000a50100020003727863686163686132302d706f6c7931333035046b706c616365686f6c6465720566626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c2a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b5818c1144c0fd989adddcc5353d7ab9ab11c81e9e47dc98fba75147e3000000000000009d000000000000004e504b2d454e440a";
-    // The name of the pack (A.8.6).
-    const PACK_NAME: &str = "815dfe4dc31fbd77d535dbb466deb78b72b45ff294e6c32af5d43fdf7ad2288d";
+    // A sealed pack of 412 bytes with the objects of format.md A.8 and the header of the
+    // cipher suite. Its object IDs are keyed hashes of the earlier design, so it is an interim
+    // vector until step 2 of the roadmap adopts A.8. Made with other software. Its writer key
+    // is the 32 bytes `20 21 ... 3f`.
+    const PACK_HEX: &str = "894e504b0d0a1a0a32000000a401000200037822782d77696e672d64726166742d30362b7863686163686132302d706f6c79313330350466626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c6a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b581881144c0fd989adddcc5eedb6f47d37397b3cd35618ea3128751e7000000000000009d000000000000004e504b2d454e440a";
+    // The name of the pack.
+    const PACK_NAME: &str = "0184e46320cf3034edd3a0b3b3fe706e91d9af507517e678f6b84425bca3a348";
 
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -328,7 +362,7 @@ mod tests {
     }
 
     fn open(bytes: Vec<u8>) -> Result<Pack, PackOpenError> {
-        block_on(Pack::open(&target_with(bytes), name(), &writer()))
+        block_on(Pack::open(&target_with(bytes), name(), Some(&writer())))
     }
 
     #[test]
@@ -336,25 +370,25 @@ mod tests {
         let pack = open(unhex(PACK_HEX)).unwrap();
         assert_eq!(pack.name(), &name());
         assert_eq!(pack.header().class, PackClass::Data);
-        assert_eq!(pack.header_len(), 58);
+        assert_eq!(pack.header_len(), 62);
         assert_eq!(pack.seal(), [0xde, 0xad, 0xbe, 0xef]);
         let entries = &pack.table().entries;
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].object_type, 1);
-        assert_eq!(entries[0].key_class, KeyClass::R);
+        assert_eq!(entries[0].key_class, Some(KeyClass::R));
         assert_eq!(entries[0].compression, Compression::Deflate);
-        assert_eq!((entries[0].offset, entries[0].packed_size), (58, 47));
+        assert_eq!((entries[0].offset, entries[0].packed_size), (62, 47));
         assert_eq!(entries[1].object_type, 2);
-        assert_eq!(entries[1].key_class, KeyClass::W);
+        assert_eq!(entries[1].key_class, Some(KeyClass::W));
         assert_eq!(entries[1].compression, Compression::None);
-        assert_eq!((entries[1].offset, entries[1].packed_size), (105, 122));
-        let expected = "d71209092db378d52cf1f9427be77e17f9d6b91cc3fa98068912de99feb819ba";
+        assert_eq!((entries[1].offset, entries[1].packed_size), (109, 122));
+        let expected = "a179e2c1bd1f31aa259692970b22371e731d0f9ae635a1fb37d10ff546235321";
         assert_eq!(pack.header_hash()[..], unhex(expected)[..]);
     }
 
     #[test]
     fn a_missing_pack_is_not_found() {
-        let result = block_on(Pack::open(&MemoryTarget::new(), name(), &writer()));
+        let result = block_on(Pack::open(&MemoryTarget::new(), name(), Some(&writer())));
         assert!(matches!(
             result,
             Err(PackOpenError::Target(TargetError::NotFound))
@@ -364,13 +398,17 @@ mod tests {
     #[test]
     fn rejects_a_pack_that_another_writer_key_opens() {
         let other = WriterKey::from_bytes([1; 32]);
-        let result = block_on(Pack::open(&target_with(unhex(PACK_HEX)), name(), &other));
+        let result = block_on(Pack::open(
+            &target_with(unhex(PACK_HEX)),
+            name(),
+            Some(&other),
+        ));
         assert!(matches!(result, Err(PackOpenError::NotAuthentic)));
     }
 
     #[test]
     fn rejects_a_pack_that_is_too_short() {
-        for len in [0, 11, 23, 24, 58, 100, 383, 407] {
+        for len in [0, 11, 23, 24, 62, 100, 387, 411] {
             let mut bytes = unhex(PACK_HEX);
             bytes.truncate(len);
             assert!(open(bytes).is_err(), "length {len}");
@@ -379,11 +417,11 @@ mod tests {
 
     #[test]
     fn rejects_a_changed_byte_in_every_part_that_open_reads() {
-        // The header (0..58), the trailer (227..384) and the footer (384..408).
-        // The body (58..227) is not read here: the tags of the objects check it.
-        // The seal (231..235) is not opened here either (see the next test).
+        // The header (0..62), the trailer (231..388) and the footer (388..412).
+        // The body (62..231) is not read here: the tags of the objects check it.
+        // The seal (235..239) is not opened here either (see the next test).
         let good = unhex(PACK_HEX);
-        for position in (0..58).chain(227..231).chain(235..408) {
+        for position in (0..62).chain(231..235).chain(239..412) {
             let mut bytes = good.clone();
             bytes[position] ^= 1;
             assert!(open(bytes).is_err(), "byte {position}");
@@ -394,7 +432,7 @@ mod tests {
     fn does_not_open_the_seal() {
         // A damaged seal must not stop a reader from reading the W objects.
         let mut bytes = unhex(PACK_HEX);
-        bytes[231] ^= 1;
+        bytes[235] ^= 1;
         let pack = open(bytes).unwrap();
         assert_eq!(pack.seal(), [0xdf, 0xad, 0xbe, 0xef]);
     }
@@ -411,7 +449,7 @@ mod tests {
     fn rejects_a_footer_that_points_outside_the_file() {
         let mut bytes = unhex(PACK_HEX);
         // The trailer offset (the first 8 bytes of the footer) goes beyond the file.
-        bytes[384..392].copy_from_slice(&u64::MAX.to_le_bytes());
+        bytes[388..396].copy_from_slice(&u64::MAX.to_le_bytes());
         assert!(matches!(open(bytes), Err(PackOpenError::Format(_))));
     }
 
@@ -436,7 +474,7 @@ mod tests {
                 Ok(vec![])
             }
         }
-        let result = block_on(Pack::open(&Failing, name(), &writer()));
+        let result = block_on(Pack::open(&Failing, name(), Some(&writer())));
         assert!(matches!(
             result,
             Err(PackOpenError::Target(TargetError::Other(_)))
@@ -486,24 +524,24 @@ mod tests {
     #[test]
     fn reads_the_w_object_of_the_appendix_vector() {
         let target = target_with(unhex(PACK_HEX));
-        let pack = block_on(Pack::open(&target, name(), &writer())).unwrap();
+        let pack = block_on(Pack::open(&target, name(), Some(&writer()))).unwrap();
         let stored = read(&pack, &target, &oid(A8_CONTENT_ID), &a8_keys()).unwrap();
         assert_eq!(stored, unhex(A8_CONTENT));
     }
 
     #[test]
     fn the_appendix_vector_has_no_seal_that_opens() {
-        // The chunk is an R object, and the seal of A.8 is a placeholder.
+        // The chunk is an R object, and the seal of the vector is a placeholder.
         let target = target_with(unhex(PACK_HEX));
-        let pack = block_on(Pack::open(&target, name(), &writer())).unwrap();
+        let pack = block_on(Pack::open(&target, name(), Some(&writer()))).unwrap();
         let result = read(&pack, &target, &oid(A8_CHUNK_ID), &a8_keys());
-        assert!(matches!(result, Err(ObjectReadError::UnknownAlgorithm)));
+        assert!(matches!(result, Err(ObjectReadError::Seal(_))));
     }
 
     #[test]
     fn rejects_an_object_of_another_type_than_expected() {
         let target = target_with(unhex(PACK_HEX));
-        let pack = block_on(Pack::open(&target, name(), &writer())).unwrap();
+        let pack = block_on(Pack::open(&target, name(), Some(&writer()))).unwrap();
         // The content object has type 2.
         let result = block_on(pack.read_object(&target, &oid(A8_CONTENT_ID), 1, &a8_keys()));
         assert!(matches!(result, Err(ObjectReadError::WrongType)));
@@ -512,7 +550,7 @@ mod tests {
     #[test]
     fn a_missing_object_is_not_in_the_pack() {
         let target = target_with(unhex(PACK_HEX));
-        let pack = block_on(Pack::open(&target, name(), &writer())).unwrap();
+        let pack = block_on(Pack::open(&target, name(), Some(&writer()))).unwrap();
         let result = read(&pack, &target, &ObjectId::from_bytes([0; 32]), &a8_keys());
         assert!(matches!(result, Err(ObjectReadError::NotInPack)));
     }
@@ -520,10 +558,10 @@ mod tests {
     #[test]
     fn rejects_a_damaged_object_of_the_appendix_vector() {
         let mut bytes = unhex(PACK_HEX);
-        // The content object is at 105..227. Change one byte of its ciphertext.
+        // The content object is at 109..231. Change one byte of its ciphertext.
         bytes[150] ^= 1;
         let target = target_with(bytes);
-        let pack = block_on(Pack::open(&target, name(), &writer())).unwrap();
+        let pack = block_on(Pack::open(&target, name(), Some(&writer()))).unwrap();
         let result = read(&pack, &target, &oid(A8_CONTENT_ID), &a8_keys());
         assert!(matches!(result, Err(ObjectReadError::NotAuthentic)));
     }
@@ -535,7 +573,7 @@ mod tests {
         let name = PackName::from_bytes(*blake3::hash(&bytes).as_bytes());
         let target = MemoryTarget::new();
         target.insert(&pack_path(&name), bytes);
-        let pack = block_on(Pack::open(&target, name, &keys.writer)).unwrap();
+        let pack = block_on(Pack::open(&target, name, Some(&keys.writer))).unwrap();
         (pack, target, keys, ids)
     }
 
@@ -626,7 +664,7 @@ mod tests {
             let name = PackName::from_bytes(*blake3::hash(&bytes).as_bytes());
             let target = MemoryTarget::new();
             target.insert(&pack_path(&name), bytes);
-            let opened = block_on(Pack::open(&target, name, &keys.writer));
+            let opened = block_on(Pack::open(&target, name, Some(&keys.writer)));
             assert!(
                 matches!(opened, Err(PackOpenError::Format(PackError::TooLarge(_)))),
                 "{size}"
@@ -667,7 +705,7 @@ mod tests {
         let name = PackName::from_bytes(*blake3::hash(&bytes).as_bytes());
         let target = MemoryTarget::new();
         target.insert(&pack_path(&name), bytes.clone());
-        let offset = block_on(Pack::open(&target, name, &keys.writer))
+        let offset = block_on(Pack::open(&target, name, Some(&keys.writer)))
             .unwrap()
             .table()
             .entries[0]
@@ -675,7 +713,7 @@ mod tests {
         // Change one byte of the ciphertext. The table is not changed.
         bytes[offset + 30] ^= 1;
         target.insert(&pack_path(&name), bytes);
-        let pack = block_on(Pack::open(&target, name, &keys.writer)).unwrap();
+        let pack = block_on(Pack::open(&target, name, Some(&keys.writer))).unwrap();
         let result = read(&pack, &target, &ids[0], &keys.keys());
         assert!(matches!(result, Err(ObjectReadError::NotAuthentic)));
     }
@@ -702,5 +740,124 @@ mod tests {
             read(&pack, &target, &ids[0], &keys.keys()).unwrap(),
             b"secret"
         );
+    }
+
+    // ---- A pack with the cipher suite `none`
+
+    use crate::test_util::build_pack_with;
+
+    fn plain_objects() -> [TestObject; 4] {
+        [
+            TestObject::new(1, KeyClass::R, Compression::None, b"hello"),
+            TestObject::new(1, KeyClass::R, Compression::Deflate, &repetitive()),
+            TestObject::new(2, KeyClass::W, Compression::None, b"content object"),
+            TestObject::new(2, KeyClass::W, Compression::Deflate, &repetitive()),
+        ]
+    }
+
+    /// A pack with `none` in a target.
+    fn plain_pack(bytes: Vec<u8>) -> (PackName, MemoryTarget) {
+        let name = PackName::from_bytes(*blake3::hash(&bytes).as_bytes());
+        let target = MemoryTarget::new();
+        target.insert(&pack_path(&name), bytes);
+        (name, target)
+    }
+
+    #[test]
+    fn a_pack_with_none_opens_without_a_key_and_gives_every_object() {
+        let keys = TestKeys::new(0x50);
+        let objects = plain_objects();
+        let (bytes, ids) = build_pack_with(CipherSuite::None, &keys, &objects);
+        let (name, target) = plain_pack(bytes);
+        let pack = block_on(Pack::open(&target, name, None)).unwrap();
+        assert_eq!(pack.header().cipher_suite, CipherSuite::None);
+        assert!(pack.seal().is_empty());
+        assert!(pack.table().entries.iter().all(|e| e.key_class.is_none()));
+        // The IDs are still keyed hashes in this step, so the reader needs the keys for
+        // them. It needs no key to open the pack or to open an object.
+        let reader_keys = keys.keys();
+        for (object, id) in objects.iter().zip(&ids) {
+            assert_eq!(
+                read(&pack, &target, id, &reader_keys).unwrap(),
+                object.stored
+            );
+        }
+        // The reader of a node (no read key) reads an object that a sealed pack calls R.
+        let node = Keys::for_node(
+            WriterKey::from_bytes(*keys.writer.as_bytes()),
+            keys.read.public_key(),
+            &keys.dedup,
+        );
+        assert_eq!(read(&pack, &target, &ids[0], &node).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn a_sealed_pack_needs_the_writer_key_and_a_pack_with_none_does_not() {
+        let result = block_on(Pack::open(&target_with(unhex(PACK_HEX)), name(), None));
+        assert!(matches!(result, Err(PackOpenError::NeedsWriterKey)));
+        // A writer key that is given for a pack with `none` is not used.
+        let keys = TestKeys::new(0x50);
+        let (bytes, _) = build_pack_with(CipherSuite::None, &keys, &plain_objects());
+        let (name, target) = plain_pack(bytes);
+        let other = WriterKey::from_bytes([1; 32]);
+        assert!(block_on(Pack::open(&target, name, Some(&other))).is_ok());
+    }
+
+    #[test]
+    fn a_changed_byte_in_a_pack_with_none_is_found() {
+        let keys = TestKeys::new(0x50);
+        let (good, ids) = build_pack_with(CipherSuite::None, &keys, &plain_objects());
+        let header_len = Header::decode(&good).map(|_| 31).unwrap();
+        let footer = good.len() - 24;
+        let trailer = u64::from_le_bytes(good[footer..footer + 8].try_into().unwrap()) as usize;
+        // The header, the trailer (the table and the check value) and the footer. The check
+        // value finds a change in the header or in the table. The body is not read by `open`.
+        for position in (0..header_len).chain(trailer..good.len()) {
+            let mut bytes = good.clone();
+            bytes[position] ^= 1;
+            let (name, target) = plain_pack(bytes);
+            assert!(
+                block_on(Pack::open(&target, name, None)).is_err(),
+                "byte {position}"
+            );
+        }
+        // A changed byte in the body is found when the object is read: the object ID does
+        // not fit.
+        let mut bytes = good.clone();
+        bytes[header_len + 2] ^= 1;
+        let (name, target) = plain_pack(bytes);
+        let pack = block_on(Pack::open(&target, name, None)).unwrap();
+        let result = read(&pack, &target, &ids[0], &keys.keys());
+        assert!(matches!(
+            result,
+            Err(ObjectReadError::IdMismatch | ObjectReadError::BadCompression)
+        ));
+    }
+
+    #[test]
+    fn a_wrong_check_value_is_a_damaged_pack() {
+        let keys = TestKeys::new(0x50);
+        let (mut bytes, _) = build_pack_with(CipherSuite::None, &keys, &plain_objects());
+        // The last byte of the check value is the byte before the footer.
+        let last = bytes.len() - 24 - 1;
+        bytes[last] ^= 1;
+        let (name, target) = plain_pack(bytes);
+        let result = block_on(Pack::open(&target, name, None));
+        assert!(matches!(result, Err(PackOpenError::BadCheckValue)));
+    }
+
+    #[test]
+    fn a_pack_with_none_and_a_pack_key_is_rejected() {
+        // A pack whose header says `none` but whose trailer is a sealed trailer is malformed.
+        let keys = TestKeys::new(0x50);
+        let (sealed, _) = build_pack(&keys, &plain_objects());
+        let mut bytes = sealed.clone();
+        let header_len = Header::len_from_prefix(&bytes).unwrap();
+        let none_header = Header::new(PackClass::Data, CipherSuite::None)
+            .encode()
+            .unwrap();
+        bytes.splice(..header_len, none_header);
+        let (name, target) = plain_pack(bytes);
+        assert!(block_on(Pack::open(&target, name, Some(&keys.writer))).is_err());
     }
 }

@@ -1,8 +1,9 @@
 //! The structure of a pack (format.md 6.7): header, trailer and footer.
 //!
-//! This module has no cryptography. It reads and writes the plaintext parts of
-//! a pack and checks them against the rules and limits of format.md. The
-//! object table is in [`crate::object_table`].
+//! This module has no encryption. It reads and writes the parts of a pack that are
+//! plaintext, and checks them against the rules and limits of format.md. The only hash
+//! here is the check value of a pack with the cipher suite `none` (format.md 6.7.3.4).
+//! The object table is in [`crate::object_table`].
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -28,20 +29,26 @@ pub const MAX_TRAILER_SIZE: u32 = 1 << 28;
 /// The largest allowed packed size and the largest allowed unpacked size of one object, in
 /// bytes (format.md 6.7.6). A reader needs memory for about twice this size to read one object.
 pub const MAX_OBJECT_SIZE: u32 = 1 << 30;
-/// The bytes that a packed object adds to its compressed bytes: nonce and tag.
+/// The bytes that a packed object in a sealed pack adds to its compressed bytes: nonce and tag.
 pub const PACKED_OBJECT_OVERHEAD: u32 = 40;
+/// The size of the check value that ends the trailer of a pack with `none` (format.md 6.7.3.4).
+pub const CHECK_VALUE_SIZE: usize = 32;
 /// The format version that this code reads and writes (format.md 12.5).
 pub const FORMAT_VERSION: u32 = 0;
-/// The name of the AEAD algorithm (format.md 6.7.1.2).
+/// The name of the AEAD algorithm in the store config. Step 1.2 of the roadmap replaces it with
+/// the cipher suite. The pack header no longer has it.
 pub const ENCRYPTION_XCHACHA20_POLY1305: &str = "xchacha20-poly1305";
+/// The name of the cipher suite without encryption (format.md 3.3.1).
+pub const CIPHER_SUITE_NONE: &str = "none";
+/// The name of the sealed cipher suite (format.md 3.3.1).
+pub const CIPHER_SUITE_SEALED: &str = "x-wing-draft-06+xchacha20-poly1305";
 /// The name of the hash algorithm (format.md 6.7.1.2).
 pub const HASH_BLAKE3: &str = "blake3";
 
 const KEY_FORMAT_VERSION: u64 = 1;
 const KEY_PACK_CLASS: u64 = 2;
-const KEY_ENCRYPTION: u64 = 3;
-const KEY_KEY_ENCAPSULATION: u64 = 4;
-const KEY_HASH: u64 = 5;
+const KEY_CIPHER_SUITE: u64 = 3;
+const KEY_HASH: u64 = 4;
 
 /// Why a pack, or a part of it, is not accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +67,7 @@ pub enum PackError {
     Envelope(EnvelopeError),
     /// The format version is higher than this code knows.
     NewerFormat(u32),
-    /// The encryption or hash name is not known.
+    /// The cipher suite name or the hash name is not known.
     UnknownAlgorithm,
     /// The schema version of the object table is not known.
     UnsupportedSchema(u32),
@@ -128,30 +135,56 @@ impl PackClass {
     }
 }
 
+/// The cipher suite of a pack (format.md 3.3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CipherSuite {
+    /// No encryption. The pack has no pack key, no nonce, no tag and no key class, and its
+    /// trailer ends with a check value. A journal uses it.
+    None,
+    /// The objects are encrypted with XChaCha20-Poly1305, and the pack key is sealed with
+    /// X-Wing. A vault and a medium use it.
+    Sealed,
+}
+
+impl CipherSuite {
+    /// The name in the pack header.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => CIPHER_SUITE_NONE,
+            Self::Sealed => CIPHER_SUITE_SEALED,
+        }
+    }
+
+    /// The cipher suite with this name, or `None` for a name that this code does not know.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            CIPHER_SUITE_NONE => Some(Self::None),
+            CIPHER_SUITE_SEALED => Some(Self::Sealed),
+            _ => None,
+        }
+    }
+}
+
 /// The header of a pack (format.md 6.7.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format version of the vault.
+    /// The format version of the store.
     pub format_version: u32,
     /// Data pack or metadata pack.
     pub class: PackClass,
-    /// The name of the AEAD algorithm.
-    pub encryption: String,
-    /// The name of the key encapsulation algorithm. Only a pack with a sealed
-    /// pack key has it.
-    pub key_encapsulation: Option<String>,
+    /// The cipher suite of the pack.
+    pub cipher_suite: CipherSuite,
     /// The name of the hash algorithm.
     pub hash: String,
 }
 
 impl Header {
     /// A header for a pack that this code writes.
-    pub fn new(class: PackClass, key_encapsulation: Option<String>) -> Self {
+    pub fn new(class: PackClass, cipher_suite: CipherSuite) -> Self {
         Self {
             format_version: FORMAT_VERSION,
             class,
-            encryption: String::from(ENCRYPTION_XCHACHA20_POLY1305),
-            key_encapsulation,
+            cipher_suite,
             hash: String::from(HASH_BLAKE3),
         }
     }
@@ -183,27 +216,16 @@ impl Header {
     pub fn encode(&self) -> Result<Vec<u8>, PackError> {
         let mut map = Vec::new();
         let mut e = minicbor::Encoder::new(&mut map);
-        let fields = if self.key_encapsulation.is_some() {
-            5
-        } else {
-            4
-        };
         // Keys are in ascending order, which is the deterministic order.
         // Writing to a `Vec` cannot fail.
-        e.map(fields)
+        e.map(4)
             .and_then(|e| e.u64(KEY_FORMAT_VERSION))
             .and_then(|e| e.u32(self.format_version))
             .and_then(|e| e.u64(KEY_PACK_CLASS))
             .and_then(|e| e.u8(self.class.code()))
-            .and_then(|e| e.u64(KEY_ENCRYPTION))
-            .and_then(|e| e.str(&self.encryption))
-            .map_err(|_| PackError::Malformed("header"))?;
-        if let Some(name) = &self.key_encapsulation {
-            e.u64(KEY_KEY_ENCAPSULATION)
-                .and_then(|e| e.str(name))
-                .map_err(|_| PackError::Malformed("header"))?;
-        }
-        e.u64(KEY_HASH)
+            .and_then(|e| e.u64(KEY_CIPHER_SUITE))
+            .and_then(|e| e.str(self.cipher_suite.name()))
+            .and_then(|e| e.u64(KEY_HASH))
             .and_then(|e| e.str(&self.hash))
             .map_err(|_| PackError::Malformed("header"))?;
 
@@ -222,7 +244,7 @@ impl Header {
     /// the header are ignored.
     ///
     /// Rejects a format version that is newer than this code (format.md 6.7.1.3)
-    /// and an encryption or hash name that it does not know. Ignores unknown
+    /// and a cipher suite or hash name that it does not know. Ignores unknown
     /// keys (format.md 4.5).
     pub fn decode(bytes: &[u8]) -> Result<Self, PackError> {
         let len = Self::len_from_prefix(bytes)?;
@@ -237,8 +259,7 @@ impl Header {
             .map()
             .map_err(bad)?
             .ok_or(PackError::Malformed("header"))?;
-        let (mut version, mut class, mut encryption, mut kem, mut hash) =
-            (None, None, None, None, None);
+        let (mut version, mut class, mut suite, mut hash) = (None, None, None, None);
         for _ in 0..entries {
             match d.u64().map_err(bad)? {
                 KEY_FORMAT_VERSION => version = Some(d.u32().map_err(bad)?),
@@ -247,8 +268,7 @@ impl Header {
                     class =
                         Some(PackClass::from_code(code).ok_or(PackError::Malformed("pack class"))?);
                 }
-                KEY_ENCRYPTION => encryption = Some(String::from(d.str().map_err(bad)?)),
-                KEY_KEY_ENCAPSULATION => kem = Some(String::from(d.str().map_err(bad)?)),
+                KEY_CIPHER_SUITE => suite = Some(String::from(d.str().map_err(bad)?)),
                 KEY_HASH => hash = Some(String::from(d.str().map_err(bad)?)),
                 _ => d.skip().map_err(bad)?,
             }
@@ -258,16 +278,16 @@ impl Header {
         if format_version > FORMAT_VERSION {
             return Err(PackError::NewerFormat(format_version));
         }
-        let encryption = encryption.ok_or(PackError::Malformed("header"))?;
+        let suite = suite.ok_or(PackError::Malformed("header"))?;
         let hash = hash.ok_or(PackError::Malformed("header"))?;
-        if encryption != ENCRYPTION_XCHACHA20_POLY1305 || hash != HASH_BLAKE3 {
+        let cipher_suite = CipherSuite::from_name(&suite).ok_or(PackError::UnknownAlgorithm)?;
+        if hash != HASH_BLAKE3 {
             return Err(PackError::UnknownAlgorithm);
         }
         Ok(Self {
             format_version,
             class: class.ok_or(PackError::Malformed("header"))?,
-            encryption,
-            key_encapsulation: kem,
+            cipher_suite,
             hash,
         })
     }
@@ -350,19 +370,41 @@ impl Footer {
     }
 }
 
+/// The check value of a pack with the cipher suite `none` (format.md 6.7.3.4): the BLAKE3
+/// hash of the bytes of the header followed by the plaintext bytes of the object table.
+///
+/// It finds damage. It does not find an attacker, because anyone can compute it.
+pub fn check_value(header: &[u8], table: &[u8]) -> [u8; CHECK_VALUE_SIZE] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(header);
+    hasher.update(table);
+    *hasher.finalize().as_bytes()
+}
+
 /// The trailer of a pack, split into its parts (format.md 6.7.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trailer<'a> {
     /// The sealed pack key. The format treats it as opaque bytes. It is empty
-    /// when the pack has no R objects.
+    /// when the pack has no R objects, and in a pack with `none`.
     pub seal: &'a [u8],
-    /// The object table as a packed object: nonce, ciphertext, tag.
+    /// The object table. In a sealed pack it is a packed object: nonce, ciphertext, tag. In
+    /// a pack with `none` it is the plaintext of the object table.
     pub table: &'a [u8],
+    /// The check value of a pack with `none` (see [`check_value`]). It is empty in a sealed
+    /// pack.
+    pub check: &'a [u8],
 }
 
 impl<'a> Trailer<'a> {
-    /// Splits the bytes of a trailer.
-    pub fn decode(bytes: &'a [u8]) -> Result<Self, PackError> {
+    /// Splits the bytes of a trailer of a pack with this cipher suite.
+    pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, PackError> {
+        match suite {
+            CipherSuite::Sealed => Self::decode_sealed(bytes),
+            CipherSuite::None => Self::decode_plain(bytes),
+        }
+    }
+
+    fn decode_sealed(bytes: &'a [u8]) -> Result<Self, PackError> {
         let (size, rest) = bytes.split_first_chunk::<4>().ok_or(PackError::Truncated)?;
         let seal_size = u32::from_le_bytes(*size);
         if seal_size > MAX_SEAL_SIZE {
@@ -376,11 +418,32 @@ impl<'a> Trailer<'a> {
         if table.len() < PACKED_OBJECT_OVERHEAD as usize {
             return Err(PackError::Malformed("object table"));
         }
-        Ok(Self { seal, table })
+        Ok(Self {
+            seal,
+            table,
+            check: &[],
+        })
     }
 
-    /// Joins a seal and a packed object table into the bytes of a trailer.
-    pub fn encode(seal: &[u8], table: &[u8]) -> Result<Vec<u8>, PackError> {
+    fn decode_plain(bytes: &'a [u8]) -> Result<Self, PackError> {
+        let split = bytes
+            .len()
+            .checked_sub(CHECK_VALUE_SIZE)
+            .ok_or(PackError::Truncated)?;
+        let (table, check) = bytes.split_at(split);
+        // The shortest object table is an envelope: a map of 3 items, and the entries.
+        if table.is_empty() {
+            return Err(PackError::Malformed("object table"));
+        }
+        Ok(Self {
+            seal: &[],
+            table,
+            check,
+        })
+    }
+
+    /// Joins a seal and a packed object table into the bytes of the trailer of a sealed pack.
+    pub fn encode_sealed(seal: &[u8], table: &[u8]) -> Result<Vec<u8>, PackError> {
         let seal_size = u32::try_from(seal.len())
             .ok()
             .filter(|s| *s <= MAX_SEAL_SIZE)
@@ -395,6 +458,22 @@ impl<'a> Trailer<'a> {
         out.extend_from_slice(table);
         Ok(out)
     }
+
+    /// Joins the plaintext of the object table and the check value into the bytes of the
+    /// trailer of a pack with `none`.
+    pub fn encode_plain(
+        table: &[u8],
+        check: &[u8; CHECK_VALUE_SIZE],
+    ) -> Result<Vec<u8>, PackError> {
+        let total = table.len() + CHECK_VALUE_SIZE;
+        if u32::try_from(total).map_or(true, |t| t > MAX_TRAILER_SIZE) {
+            return Err(PackError::TooLarge("trailer"));
+        }
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(table);
+        out.extend_from_slice(check);
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -405,8 +484,13 @@ pub(crate) mod tests {
 
     use super::*;
 
-    // The pack of format.md A.8 (408 bytes).
-    pub(crate) const PACK_HEX: &str = "894e504b0d0a1a0a2e000000a50100020003727863686163686132302d706f6c7931333035046b706c616365686f6c6465720566626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c2a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b5818c1144c0fd989adddcc5353d7ab9ab11c81e9e47dc98fba75147e3000000000000009d000000000000004e504b2d454e440a";
+    // A sealed pack of 412 bytes. It has the objects of format.md A.8 and the header of the
+    // cipher suite. Its object IDs are keyed hashes of the earlier design (the dedup key
+    // `00 .. 1f`), so it is an interim vector until step 2 of the roadmap adopts A.8. Made with
+    // other software.
+    pub(crate) const PACK_HEX: &str = "894e504b0d0a1a0a32000000a401000200037822782d77696e672d64726166742d30362b7863686163686132302d706f6c79313330350466626c616b65330101010101010101010101010101010101010101010101014683820b6bdd17744f45bb9c2275d3d73057e39b980765020202020202020202020202020202020202020202020202c5e12b97bd9e2e7d093d49a7a9c7db234d82f2da194b7b55517ebcb80e3a652036e81578286e7506f30dcfb8a8ea38f7111dd372053a9b7c65a12982437fe67c87390691e4e97a85f48e30a866aa17f9bebfe753881f5c03d706534a1efb54a9fd9a04000000deadbeef030303030303030303030303030303030303030303030303641136128a959b741d53c008bbdf760f87c8ed6499d7ad62b8c483c0e134ba3c269eff66bb08c01ee9baf1a4a9608275c6a7e0e252b52c3bcdb28471056b637fca99bb999c6ff11fdd451bbaba53b9db719e0eb1f81e91603528d27060f14b5036b581881144c0fd989adddcc5eedb6f47d37397b3cd35618ea3128751e7000000000000009d000000000000004e504b2d454e440a";
+    // The same objects in a pack with `none` (280 bytes). Interim as well.
+    pub(crate) const PACK_NONE_HEX: &str = "894e504b0d0a1a0a13000000a40100020003646e6f6e650466626c616b6533cb48cdc9c90700a30002010102a40181582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e0205035820ba57c82d8e9d4648188e4ef7eac18ec0c841bd7f817d115e1ed84bc0c05cb20e0401a30003010102a1018286582009c8888470572d682a266f04f412785427dddaa76b540dfaf6d228727e51830e01181f07676465666c61746505865820286259555c0bdd521d9b571868bdd3a2f0312c337ece16c43b8d78ffc246a12e0218261852646e6f6e6518524a02cde7b01f65be6946857975eed388524ee768e6e2789257bf740585869e94780000000000000088000000000000004e504b2d454e440a";
 
     pub(crate) fn unhex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -456,77 +540,127 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reads_the_appendix_vector() {
+    fn reads_the_vector_of_a_sealed_pack() {
         let pack = pack();
-        assert_eq!(pack.len(), 408);
+        assert_eq!(pack.len(), 412);
 
         let header = Header::decode(&pack).unwrap();
         let header_len = Header::len_from_prefix(&pack).unwrap();
-        assert_eq!(header_len, 58);
+        assert_eq!(header_len, 62);
         assert_eq!(header.format_version, 0);
         assert_eq!(header.class, PackClass::Data);
-        assert_eq!(header.encryption, "xchacha20-poly1305");
-        assert_eq!(header.key_encapsulation.as_deref(), Some("placeholder"));
+        assert_eq!(header.cipher_suite, CipherSuite::Sealed);
         assert_eq!(header.hash, "blake3");
 
         let footer = Footer::decode(pack[pack.len() - FOOTER_SIZE..].try_into().unwrap()).unwrap();
-        assert_eq!(footer.trailer_offset, 227);
+        assert_eq!(footer.trailer_offset, 231);
         assert_eq!(footer.trailer_size, 157);
         footer
             .check(pack.len() as u64, &header, header_len)
             .unwrap();
 
-        let trailer = Trailer::decode(&pack[227..227 + 157]).unwrap();
+        let trailer = Trailer::decode(&pack[231..231 + 157], CipherSuite::Sealed).unwrap();
         assert_eq!(trailer.seal, [0xde, 0xad, 0xbe, 0xef]);
         assert_eq!(trailer.table.len(), 149);
+        assert!(trailer.check.is_empty());
     }
 
     #[test]
-    fn writes_the_appendix_vector_parts() {
+    fn reads_the_vector_of_a_pack_with_none() {
+        let pack = unhex(PACK_NONE_HEX);
+        assert_eq!(pack.len(), 280);
+
+        let header = Header::decode(&pack).unwrap();
+        let header_len = Header::len_from_prefix(&pack).unwrap();
+        assert_eq!(header_len, 31);
+        assert_eq!(header.cipher_suite, CipherSuite::None);
+
+        let footer = Footer::decode(pack[pack.len() - FOOTER_SIZE..].try_into().unwrap()).unwrap();
+        assert_eq!((footer.trailer_offset, footer.trailer_size), (120, 136));
+        footer
+            .check(pack.len() as u64, &header, header_len)
+            .unwrap();
+
+        let trailer = Trailer::decode(&pack[120..120 + 136], CipherSuite::None).unwrap();
+        assert!(trailer.seal.is_empty());
+        assert_eq!(trailer.table.len(), 104);
+        // The check value covers the header and the plaintext of the object table.
+        assert_eq!(
+            trailer.check,
+            check_value(&pack[..header_len], trailer.table)
+        );
+    }
+
+    #[test]
+    fn writes_the_vector_parts() {
         let pack = pack();
-        let header = Header::new(PackClass::Data, Some(String::from("placeholder")));
-        assert_eq!(header.encode().unwrap(), pack[..58]);
+        let header = Header::new(PackClass::Data, CipherSuite::Sealed);
+        assert_eq!(header.encode().unwrap(), pack[..62]);
 
         let footer = Footer {
-            trailer_offset: 227,
+            trailer_offset: 231,
             trailer_size: 157,
             format_version: 0,
         };
         assert_eq!(footer.encode(), pack[pack.len() - FOOTER_SIZE..]);
 
-        let trailer = Trailer::decode(&pack[227..384]).unwrap();
+        let trailer = Trailer::decode(&pack[231..388], CipherSuite::Sealed).unwrap();
         assert_eq!(
-            Trailer::encode(trailer.seal, trailer.table).unwrap(),
-            pack[227..384]
+            Trailer::encode_sealed(trailer.seal, trailer.table).unwrap(),
+            pack[231..388]
+        );
+
+        let none = unhex(PACK_NONE_HEX);
+        assert_eq!(
+            Header::new(PackClass::Data, CipherSuite::None)
+                .encode()
+                .unwrap(),
+            none[..31]
+        );
+        let trailer = Trailer::decode(&none[120..256], CipherSuite::None).unwrap();
+        let check: [u8; CHECK_VALUE_SIZE] = trailer.check.try_into().unwrap();
+        assert_eq!(
+            Trailer::encode_plain(trailer.table, &check).unwrap(),
+            none[120..256]
         );
     }
 
     #[test]
-    fn header_round_trip_without_a_seal() {
-        let header = Header::new(PackClass::Metadata, None);
-        let bytes = header.encode().unwrap();
-        assert_eq!(Header::decode(&bytes).unwrap(), header);
+    fn header_round_trip_for_each_cipher_suite() {
+        for suite in [CipherSuite::None, CipherSuite::Sealed] {
+            let header = Header::new(PackClass::Metadata, suite);
+            let bytes = header.encode().unwrap();
+            assert_eq!(Header::decode(&bytes).unwrap(), header);
+        }
+    }
+
+    /// The bytes of a header with this map.
+    fn header_bytes(map: &[u8]) -> Vec<u8> {
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend((map.len() as u32).to_le_bytes());
+        bytes.extend(map);
+        bytes
     }
 
     #[test]
     fn header_ignores_unknown_keys_and_trailing_bytes() {
-        // { 1: 0, 2: 0, 3: "xchacha20-poly1305", 5: "blake3", 9: [1] }
-        let mut map = vec![0xa5, 0x01, 0x00, 0x02, 0x00, 0x03, 0x72];
-        map.extend(b"xchacha20-poly1305");
-        map.extend([0x05, 0x66]);
+        // { 1: 0, 2: 0, 3: "none", 4: "blake3", 9: [1] }
+        let mut map = vec![0xa5, 0x01, 0x00, 0x02, 0x00, 0x03, 0x64];
+        map.extend(b"none");
+        map.extend([0x04, 0x66]);
         map.extend(b"blake3");
         map.extend([0x09, 0x81, 0x01]);
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend((map.len() as u32).to_le_bytes());
-        bytes.extend(&map);
+        let mut bytes = header_bytes(&map);
         bytes.extend([0xff; 10]); // the body follows
         let header = Header::decode(&bytes).unwrap();
-        assert_eq!(header.key_encapsulation, None);
+        assert_eq!(header.cipher_suite, CipherSuite::None);
     }
 
     #[test]
     fn header_rejections() {
-        let good = Header::new(PackClass::Data, None).encode().unwrap();
+        let good = Header::new(PackClass::Data, CipherSuite::None)
+            .encode()
+            .unwrap();
 
         let mut bad_magic = good.clone();
         bad_magic[0] = 0;
@@ -542,55 +676,55 @@ pub(crate) mod tests {
         huge[8..12].copy_from_slice(&(MAX_HEADER_SIZE + 1).to_le_bytes());
         assert_eq!(Header::decode(&huge), Err(PackError::TooLarge("header")));
 
-        let mut newer = Header::new(PackClass::Data, None);
+        let mut newer = Header::new(PackClass::Data, CipherSuite::None);
         newer.format_version = 1;
         assert_eq!(
             Header::decode(&newer.encode().unwrap()),
             Err(PackError::NewerFormat(1))
         );
 
-        let mut other_aead = Header::new(PackClass::Data, None);
-        other_aead.encryption = String::from("aes-gcm");
-        assert_eq!(
-            Header::decode(&other_aead.encode().unwrap()),
-            Err(PackError::UnknownAlgorithm)
-        );
-
-        let mut other_hash = Header::new(PackClass::Data, None);
-        other_hash.hash = String::from("sha256");
-        assert_eq!(
-            Header::decode(&other_hash.encode().unwrap()),
-            Err(PackError::UnknownAlgorithm)
-        );
-
-        // Pack class 2 does not exist: { 1: 0, 2: 2, 3: "..", 5: ".." } with valid names.
-        let mut map = vec![0xa4, 0x01, 0x00, 0x02, 0x02, 0x03, 0x72];
+        // A cipher suite that this code does not know, for example the AEAD name of the
+        // earlier design. A reader rejects the whole pack and does not guess.
+        let mut map = vec![0xa4, 0x01, 0x00, 0x02, 0x00, 0x03, 0x72];
         map.extend(b"xchacha20-poly1305");
-        map.extend([0x05, 0x66]);
+        map.extend([0x04, 0x66]);
         map.extend(b"blake3");
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend((map.len() as u32).to_le_bytes());
-        bytes.extend(&map);
         assert_eq!(
-            Header::decode(&bytes),
+            Header::decode(&header_bytes(&map)),
+            Err(PackError::UnknownAlgorithm)
+        );
+
+        let mut other_hash = vec![0xa4, 0x01, 0x00, 0x02, 0x00, 0x03, 0x64];
+        other_hash.extend(b"none");
+        other_hash.extend([0x04, 0x66]);
+        other_hash.extend(b"sha256");
+        assert_eq!(
+            Header::decode(&header_bytes(&other_hash)),
+            Err(PackError::UnknownAlgorithm)
+        );
+
+        // Pack class 2 does not exist.
+        let mut map = vec![0xa4, 0x01, 0x00, 0x02, 0x02, 0x03, 0x64];
+        map.extend(b"none");
+        map.extend([0x04, 0x66]);
+        map.extend(b"blake3");
+        assert_eq!(
+            Header::decode(&header_bytes(&map)),
             Err(PackError::Malformed("pack class"))
         );
 
         // A missing hash field.
-        let mut map = vec![0xa3, 0x01, 0x00, 0x02, 0x00, 0x03, 0x72];
-        map.extend(b"xchacha20-poly1305");
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend((map.len() as u32).to_le_bytes());
-        bytes.extend(&map);
-        assert_eq!(Header::decode(&bytes), Err(PackError::Malformed("header")));
+        let mut map = vec![0xa3, 0x01, 0x00, 0x02, 0x00, 0x03, 0x64];
+        map.extend(b"none");
+        assert_eq!(
+            Header::decode(&header_bytes(&map)),
+            Err(PackError::Malformed("header"))
+        );
 
         // Keys out of order are not deterministic CBOR.
         let map = vec![0xa2, 0x02, 0x00, 0x01, 0x00];
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend((map.len() as u32).to_le_bytes());
-        bytes.extend(&map);
         assert!(matches!(
-            Header::decode(&bytes),
+            Header::decode(&header_bytes(&map)),
             Err(PackError::NotCanonical(_))
         ));
     }
@@ -600,7 +734,7 @@ pub(crate) mod tests {
         let pack = pack();
         let header = Header::decode(&pack).unwrap();
         let good = Footer {
-            trailer_offset: 227,
+            trailer_offset: 231,
             trailer_size: 157,
             format_version: 0,
         };
@@ -624,20 +758,20 @@ pub(crate) mod tests {
         assert_eq!(Footer::decode(&newer), Err(PackError::NewerFormat(1)));
 
         // Checks against the rest of the pack.
-        assert!(good.check(408, &header, 58).is_ok());
-        assert!(good.check(409, &header, 58).is_err());
+        assert!(good.check(412, &header, 62).is_ok());
+        assert!(good.check(413, &header, 62).is_err());
         assert!(
             Footer {
-                trailer_offset: 57,
+                trailer_offset: 61,
                 ..good
             }
-            .check(57 + 157 + 24, &header, 58)
+            .check(61 + 157 + 24, &header, 62)
             .is_err()
         );
         let mut other_version = header.clone();
         other_version.format_version = 1;
         assert!(
-            good.check(408, &other_version, 58).is_err(),
+            good.check(412, &other_version, 62).is_err(),
             "the format versions of header and footer must agree"
         );
         assert!(
@@ -645,7 +779,7 @@ pub(crate) mod tests {
                 trailer_offset: u64::MAX,
                 ..good
             }
-            .check(408, &header, 58)
+            .check(412, &header, 62)
             .is_err(),
             "offset arithmetic must not overflow"
         );
@@ -653,31 +787,68 @@ pub(crate) mod tests {
 
     #[test]
     fn trailer_rejections() {
+        let sealed = CipherSuite::Sealed;
         let table = vec![0u8; 40];
-        assert!(Trailer::decode(&[]).is_err());
-        assert_eq!(Trailer::decode(&[1, 0, 0]), Err(PackError::Truncated));
+        assert!(Trailer::decode(&[], sealed).is_err());
+        assert_eq!(
+            Trailer::decode(&[1, 0, 0], sealed),
+            Err(PackError::Truncated)
+        );
 
         // Seal size above the limit.
         let mut big = (MAX_SEAL_SIZE + 1).to_le_bytes().to_vec();
         big.extend(&table);
-        assert_eq!(Trailer::decode(&big), Err(PackError::TooLarge("seal")));
+        assert_eq!(
+            Trailer::decode(&big, sealed),
+            Err(PackError::TooLarge("seal"))
+        );
 
         // Seal size larger than the trailer.
         let mut short = 100u32.to_le_bytes().to_vec();
         short.extend(&table);
-        assert_eq!(Trailer::decode(&short), Err(PackError::Truncated));
+        assert_eq!(Trailer::decode(&short, sealed), Err(PackError::Truncated));
 
         // No room for a packed object table.
         let mut small = 0u32.to_le_bytes().to_vec();
         small.extend([0u8; 39]);
         assert_eq!(
-            Trailer::decode(&small),
+            Trailer::decode(&small, sealed),
             Err(PackError::Malformed("object table"))
         );
 
         // An empty seal is valid.
-        let ok = Trailer::encode(&[], &table).unwrap();
-        assert_eq!(Trailer::decode(&ok).unwrap().seal, &[] as &[u8]);
-        assert!(Trailer::encode(&vec![0u8; MAX_SEAL_SIZE as usize + 1], &table).is_err());
+        let ok = Trailer::encode_sealed(&[], &table).unwrap();
+        assert_eq!(Trailer::decode(&ok, sealed).unwrap().seal, &[] as &[u8]);
+        assert!(Trailer::encode_sealed(&vec![0u8; MAX_SEAL_SIZE as usize + 1], &table).is_err());
+    }
+
+    #[test]
+    fn the_trailer_of_a_pack_with_none_is_the_table_and_the_check_value() {
+        let none = CipherSuite::None;
+        // Shorter than the check value.
+        assert_eq!(Trailer::decode(&[0u8; 31], none), Err(PackError::Truncated));
+        // Only a check value: no object table.
+        assert_eq!(
+            Trailer::decode(&[0u8; CHECK_VALUE_SIZE], none),
+            Err(PackError::Malformed("object table"))
+        );
+        let check = [7u8; CHECK_VALUE_SIZE];
+        let bytes = Trailer::encode_plain(&[1, 2, 3], &check).unwrap();
+        assert_eq!(bytes.len(), 3 + CHECK_VALUE_SIZE);
+        let trailer = Trailer::decode(&bytes, none).unwrap();
+        assert_eq!(
+            (trailer.table, trailer.check),
+            (&[1u8, 2, 3][..], &check[..])
+        );
+        assert!(trailer.seal.is_empty());
+    }
+
+    #[test]
+    fn the_check_value_depends_on_the_header_and_on_the_table() {
+        let value = check_value(b"header", b"table");
+        assert_ne!(value, check_value(b"headeR", b"table"));
+        assert_ne!(value, check_value(b"header", b"tablE"));
+        // The same bytes in one run give the same value as in two parts.
+        assert_eq!(value, *blake3::hash(b"headertable").as_bytes());
     }
 }
