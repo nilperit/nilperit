@@ -365,6 +365,7 @@ dependencies = [
 name = "nilperit-format"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "minicbor",
 ]
 

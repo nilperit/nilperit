@@ -11,7 +11,9 @@ use nilperit_crypto::seal::KEM_NAME;
 use nilperit_crypto::{
     AeadKey, DedupKey, ReadKey, RootSeed, WriterKey, config_mac, encrypt, seal_pack_key,
 };
-use nilperit_format::pack::{ENCRYPTION_XCHACHA20_POLY1305, FOOTER_SIZE, HASH_BLAKE3};
+use nilperit_format::pack::{
+    CipherSuite, ENCRYPTION_XCHACHA20_POLY1305, FOOTER_SIZE, HASH_BLAKE3, check_value,
+};
 use nilperit_format::{
     ChunkingProfile, Compression, DeltaEntry, Footer, Header, KeyClass, ObjectId, ObjectTable,
     ObjectTableEntry, PackClass, PackName, SnapshotHeader, SnapshotId, SourceId, Trailer,
@@ -136,15 +138,25 @@ impl TestKeys {
     }
 }
 
-/// Builds a pack as format.md 6.7 describes. Returns the bytes and the object ID
+/// Builds a sealed pack as format.md 6.7 describes. Returns the bytes and the object ID
 /// of each object, in order.
 pub fn build_pack(keys: &TestKeys, objects: &[TestObject]) -> (Vec<u8>, Vec<ObjectId>) {
+    build_pack_with(CipherSuite::Sealed, keys, objects)
+}
+
+/// Builds a pack with this cipher suite. In a pack with `none`, the keys only make the
+/// object IDs, and the key class of each object is not stored.
+pub fn build_pack_with(
+    suite: CipherSuite,
+    keys: &TestKeys,
+    objects: &[TestObject],
+) -> (Vec<u8>, Vec<ObjectId>) {
     let mut rng = TestRng(1);
     let domains = keys.dedup.domain_keys();
-    let any_r = objects.iter().any(|o| o.key_class == KeyClass::R);
+    let sealed = suite == CipherSuite::Sealed;
+    let any_r = sealed && objects.iter().any(|o| o.key_class == KeyClass::R);
 
-    let kem = any_r.then(|| KEM_NAME.to_string());
-    let header = Header::new(PackClass::Data, kem).encode().unwrap();
+    let header = Header::new(PackClass::Data, suite).encode().unwrap();
     let header_hash = *blake3::hash(&header).as_bytes();
     let pack_key = AeadKey::generate(&mut rng);
     let seal = if any_r {
@@ -164,17 +176,21 @@ pub fn build_pack(keys: &TestKeys, objects: &[TestObject]) -> (Vec<u8>, Vec<Obje
             Compression::None => object.stored.clone(),
             Compression::Deflate => miniz_oxide::deflate::compress_to_vec(&object.stored, 6),
         };
-        let key = match object.key_class {
-            KeyClass::R => AeadKey::from_bytes(*pack_key.as_bytes()),
-            KeyClass::W => keys.writer.pack_object_key(),
+        let packed = if sealed {
+            let key = match object.key_class {
+                KeyClass::R => AeadKey::from_bytes(*pack_key.as_bytes()),
+                KeyClass::W => keys.writer.pack_object_key(),
+            };
+            let mut aad = id.as_bytes().to_vec();
+            aad.extend_from_slice(&object.object_type.to_le_bytes());
+            encrypt(&key, &aad, &compressed, &mut rng).unwrap()
+        } else {
+            compressed
         };
-        let mut aad = id.as_bytes().to_vec();
-        aad.extend_from_slice(&object.object_type.to_le_bytes());
-        let packed = encrypt(&key, &aad, &compressed, &mut rng).unwrap();
         entries.push(ObjectTableEntry {
             object_id: id,
             object_type: object.object_type,
-            key_class: object.key_class,
+            key_class: sealed.then_some(object.key_class),
             offset: (header.len() + body.len()) as u64,
             packed_size: packed.len() as u32,
             compression: object.claim_compression.unwrap_or(object.compression),
@@ -185,15 +201,19 @@ pub fn build_pack(keys: &TestKeys, objects: &[TestObject]) -> (Vec<u8>, Vec<Obje
         body.extend_from_slice(&packed);
     }
 
-    let table = ObjectTable { entries }.encode().unwrap();
-    let packed_table = encrypt(
-        &keys.writer.pack_table_key(),
-        &header_hash,
-        &table,
-        &mut rng,
-    )
-    .unwrap();
-    let trailer = Trailer::encode(&seal, &packed_table).unwrap();
+    let table = ObjectTable { entries }.encode(suite).unwrap();
+    let trailer = if sealed {
+        let packed_table = encrypt(
+            &keys.writer.pack_table_key(),
+            &header_hash,
+            &table,
+            &mut rng,
+        )
+        .unwrap();
+        Trailer::encode_sealed(&seal, &packed_table).unwrap()
+    } else {
+        Trailer::encode_plain(&table, &check_value(&header, &table)).unwrap()
+    };
     let trailer_offset = (header.len() + body.len()) as u64;
     let footer = Footer {
         trailer_offset,

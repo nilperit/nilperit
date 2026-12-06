@@ -7,7 +7,7 @@
 use nilperit_fuzz::checks::{Check, TARGETS};
 use nilperit_fuzz::fixtures_for_tests::unhex;
 use nilperit_fuzz::mutate::{Rng, mutate};
-use nilperit_fuzz::seeds::{A8_PACK, a8_pack_from_seed, seeds};
+use nilperit_fuzz::seeds::{A8_PACK, NONE_PACK, a8_pack_from_seed, none_pack_from_seed, seeds};
 
 fn budget() -> u64 {
     std::env::var("NILPERIT_MUTATIONS")
@@ -109,17 +109,19 @@ fn every_check_has_a_test_and_seeds() {
 }
 
 #[test]
-fn the_pack_of_the_seed_is_the_pack_of_appendix_a8() {
-    // The checks make the pack of A.8 byte for byte from its parts. The vector was made
-    // with other software, so this shows that the seed is real and not our own invention.
+fn the_packs_of_the_seeds_are_the_packs_of_the_vectors() {
+    // The checks make the sealed pack and the pack with `none` byte for byte from their
+    // parts. The vectors were made with other software, so this shows that the seeds are real
+    // and not our own invention. They are interim vectors (see `seeds.rs`).
     assert_eq!(a8_pack_from_seed(), unhex(A8_PACK));
+    assert_eq!(none_pack_from_seed(), unhex(NONE_PACK));
 }
 
 #[test]
 fn the_seeds_are_accepted_by_the_decoders_that_they_are_for() {
     use nilperit_format::{
-        ContentObject, DeltaEntry, Envelope, ItemRecord, LockFile, ObjectTable, SnapshotHeader,
-        VaultConfig,
+        CipherSuite, ContentObject, DeltaEntry, Envelope, ItemRecord, LockFile, ObjectTable,
+        SnapshotHeader, VaultConfig,
     };
     for (name, accepted) in [
         (
@@ -148,7 +150,10 @@ fn the_seeds_are_accepted_by_the_decoders_that_they_are_for() {
         ),
         (
             "object_table",
-            all(seeds("object_table"), |s| ObjectTable::decode(s).is_ok()),
+            all(seeds("object_table"), |s| {
+                ObjectTable::decode(s, CipherSuite::Sealed).is_ok()
+                    || ObjectTable::decode(s, CipherSuite::None).is_ok()
+            }),
         ),
         (
             "envelope",
