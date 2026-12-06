@@ -139,7 +139,11 @@ mod tests {
     fn makes_a_vault_that_the_reader_opens() {
         let target = MemoryTarget::new();
         let id = block_on(create_vault(&target, &seed(), &mut TestRng::new(1))).unwrap();
-        let vault = block_on(Vault::open(&target, &seed())).unwrap();
+        let vault = block_on(Vault::open(
+            &target,
+            nilperit_crypto::Keys::from_seed(&seed()),
+        ))
+        .unwrap();
         let config = vault.config();
         assert_eq!(config.essentials.vault_id, id);
         assert_eq!(config.sequence, 1);
@@ -158,7 +162,10 @@ mod tests {
         block_on(create_vault(&target, &seed(), &mut TestRng::new(1))).unwrap();
         let other = RootSeed::from_bytes([8; 32]);
         assert!(matches!(
-            block_on(Vault::open(&target, &other)),
+            block_on(Vault::open(
+                &target,
+                nilperit_crypto::Keys::from_seed(&other)
+            )),
             Err(VaultError::NoValidConfig)
         ));
     }
@@ -217,7 +224,13 @@ mod tests {
         let result = block_on(create_vault(&flaky, &seed(), &mut TestRng::new(1)));
         assert!(matches!(result, Err(InitError::Target(_))));
         assert!(block_on(target.len(CONFIG_B)).is_err());
-        assert!(block_on(Vault::open(&target, &seed())).is_ok());
+        assert!(
+            block_on(Vault::open(
+                &target,
+                nilperit_crypto::Keys::from_seed(&seed())
+            ))
+            .is_ok()
+        );
     }
 
     #[test]
@@ -232,7 +245,11 @@ mod tests {
     fn makes_a_journal_that_the_reader_opens_with_no_key_in_the_config() {
         let target = MemoryTarget::new();
         let id = block_on(create_journal(&target, &mut TestRng::new(1))).unwrap();
-        let vault = block_on(Vault::open(&target, &seed())).unwrap();
+        let vault = block_on(Vault::open(
+            &target,
+            nilperit_crypto::Keys::from_seed(&seed()),
+        ))
+        .unwrap();
         let config = vault.config();
         assert_eq!(config.essentials.vault_id, id);
         assert_eq!(config.essentials.cipher_suite, CipherSuite::None);

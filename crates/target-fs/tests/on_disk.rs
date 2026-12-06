@@ -126,7 +126,11 @@ fn read_all(
     seed: &RootSeed,
     source: &nilperit_format::SourceId,
 ) -> Vec<(String, Vec<u8>)> {
-    let vault = block_on(Vault::open(target.clone(), seed)).unwrap();
+    let vault = block_on(Vault::open(
+        target.clone(),
+        nilperit_crypto::Keys::from_seed(seed),
+    ))
+    .unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert!(index.skipped().is_empty());
     let snapshots = block_on(vault.read_snapshots()).unwrap();
@@ -302,7 +306,11 @@ fn a_damaged_pack_on_disk_is_skipped_and_the_rest_stays_readable() {
     content[last] ^= 1;
     fs::write(&victim, content).unwrap();
 
-    let vault = block_on(Vault::open(target.clone(), &seed)).unwrap();
+    let vault = block_on(Vault::open(
+        target.clone(),
+        nilperit_crypto::Keys::from_seed(&seed),
+    ))
+    .unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert_eq!(index.skipped().len(), 1);
     assert_eq!(index.packs().count(), packs.len() - 1);

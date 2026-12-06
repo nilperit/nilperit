@@ -562,7 +562,11 @@ fn a_damaged_chunk_fails_that_file_and_leaves_no_partial_file() {
 
     // Flip a byte inside a chunk of the big file: its first chunk is the largest chunk.
     let target = FsTarget::new(&made.vault);
-    let vault = block_on(Vault::open(&target, &made.seed)).unwrap();
+    let vault = block_on(Vault::open(
+        &target,
+        nilperit_crypto::Keys::from_seed(&made.seed),
+    ))
+    .unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let (pack, entry) = index
         .packs()

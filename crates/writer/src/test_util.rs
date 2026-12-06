@@ -224,7 +224,7 @@ pub struct State {
 /// Reads a source the way a restore does. `None` when the source has no snapshot
 /// header.
 pub fn read_state(target: &MemoryTarget, seed: &RootSeed, source: &SourceId) -> Option<State> {
-    let vault = block_on(Vault::open(target, seed)).unwrap();
+    let vault = block_on(Vault::open(target, nilperit_crypto::Keys::from_seed(seed))).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert!(index.skipped().is_empty());
     let snapshots = block_on(vault.read_snapshots()).unwrap();

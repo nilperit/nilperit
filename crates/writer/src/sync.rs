@@ -246,7 +246,7 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
 ) -> Result<SyncReport, SyncError> {
     // What the vault holds now.
     progress(Progress::OpeningVault);
-    let vault = Vault::open_with(lock.target(), credential.reader_keys()).await?;
+    let vault = Vault::open(lock.target(), credential.reader_keys()).await?;
     let index = vault.scan_packs().await?;
     let snapshots = vault.read_snapshots().await?;
     let chunking_profile = vault

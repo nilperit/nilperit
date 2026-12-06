@@ -229,8 +229,8 @@ pub fn pack_with_table(data: &[u8]) {
     let target = MemoryTarget::new();
     target.insert(&pack_path(&name), file);
 
-    let writer = writer_key();
-    let Ok(pack) = block_on(Pack::open(&target, name, Some(&writer))) else {
+    let reader_keys = keys();
+    let Ok(pack) = block_on(Pack::open(&target, name, Some(&reader_keys))) else {
         return;
     };
     assert_eq!(pack.header().cipher_suite, suite);
@@ -411,8 +411,8 @@ pub fn pack_with_object(data: &[u8]) {
         let name = PackName::from_bytes(*blake3::hash(&file).as_bytes());
         let target = MemoryTarget::new();
         target.insert(&pack_path(&name), file);
-        let writer = writer_key();
-        let pack = block_on(Pack::open(&target, name, Some(&writer))).expect("the pack opens");
+        let reader_keys = keys();
+        let pack = block_on(Pack::open(&target, name, Some(&reader_keys))).expect("the pack opens");
         let read = block_on(pack.read_object(&target, &id, object_type, &keys()));
         match (read, expected.clone()) {
             (Ok(stored), Some(expected)) => assert_eq!(

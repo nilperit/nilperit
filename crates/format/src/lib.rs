@@ -25,6 +25,7 @@ pub mod envelope;
 mod fields;
 pub mod ids;
 pub mod item_record;
+pub mod keyring;
 pub mod lock_file;
 pub mod object_table;
 pub mod object_type;
@@ -41,6 +42,7 @@ pub use ids::{
     SourceId, VaultId,
 };
 pub use item_record::ItemRecord;
+pub use keyring::{ContentHasher, Keyring, KeyringError};
 pub use lock_file::LockFile;
 pub use object_table::{Compression, KeyClass, ObjectTable, ObjectTableEntry};
 pub use pack::{

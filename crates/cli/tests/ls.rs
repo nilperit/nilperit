@@ -273,7 +273,11 @@ fn damage_is_reported_and_the_rest_of_the_vault_is_listed() {
     // Damage one item record: flip a byte inside its packed object. The pack, its table
     // and its footer stay valid, so the other items can still be read.
     let target = FsTarget::new(&made.vault);
-    let vault = block_on(Vault::open(&target, &made.seed)).unwrap();
+    let vault = block_on(Vault::open(
+        &target,
+        nilperit_crypto::Keys::from_seed(&made.seed),
+    ))
+    .unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let (pack, entry) = index
         .packs()

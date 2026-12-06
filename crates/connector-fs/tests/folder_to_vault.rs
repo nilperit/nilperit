@@ -160,7 +160,11 @@ impl Setup {
 
     /// What a restore finds: native ID, bytes and metadata of each item.
     fn read_all(&self) -> BTreeMap<Vec<u8>, Restored> {
-        let vault = block_on(Vault::open(self.target.clone(), &self.seed)).unwrap();
+        let vault = block_on(Vault::open(
+            self.target.clone(),
+            nilperit_crypto::Keys::from_seed(&self.seed),
+        ))
+        .unwrap();
         let index = block_on(vault.scan_packs()).unwrap();
         assert!(index.skipped().is_empty());
         let snapshots = block_on(vault.read_snapshots()).unwrap();

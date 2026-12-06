@@ -42,7 +42,11 @@ fn init_makes_a_vault_that_the_phrase_opens_and_a_credential_for_this_machine() 
 
     // The 24 words open the vault.
     let seed = RootSeed::from_phrase(&phrase(&outcome.out)).unwrap();
-    let opened = block_on(Vault::open(FsTarget::new(&vault), &seed)).unwrap();
+    let opened = block_on(Vault::open(
+        FsTarget::new(&vault),
+        nilperit_crypto::Keys::from_seed(&seed),
+    ))
+    .unwrap();
     assert_eq!(
         opened.config().essentials.vault_id.to_string(),
         vault_id(&outcome.out)
@@ -59,7 +63,7 @@ fn init_makes_a_vault_that_the_phrase_opens_and_a_credential_for_this_machine() 
     // A node opens the vault with it, and cannot read an R object.
     let keys = node.reader_keys();
     assert!(keys.read().is_none());
-    let as_node = block_on(Vault::open_with(FsTarget::new(&vault), keys)).unwrap();
+    let as_node = block_on(Vault::open(FsTarget::new(&vault), keys)).unwrap();
     assert_eq!(as_node.config().essentials.vault_id, id);
 }
 
@@ -234,7 +238,13 @@ fn the_program_runs_as_a_process() {
     );
     let out = String::from_utf8(output.stdout).unwrap();
     let seed = RootSeed::from_phrase(&phrase(&out)).unwrap();
-    assert!(block_on(Vault::open(FsTarget::new(&vault), &seed)).is_ok());
+    assert!(
+        block_on(Vault::open(
+            FsTarget::new(&vault),
+            nilperit_crypto::Keys::from_seed(&seed)
+        ))
+        .is_ok()
+    );
     assert!(
         dir.0
             .join("xdg/nilperit")

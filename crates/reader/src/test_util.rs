@@ -126,8 +126,8 @@ impl TestKeys {
         }
     }
 
-    pub fn keys(&self) -> crate::Keys {
-        crate::Keys::new(
+    pub fn keys(&self) -> nilperit_crypto::Keys {
+        nilperit_crypto::Keys::new(
             WriterKey::from_bytes(*self.writer.as_bytes()),
             ReadKey::from_seed(*self.read.as_bytes()),
             &self.dedup,
@@ -287,7 +287,11 @@ pub fn vault_with(
     packs: &[&[u8]],
     files: &[(alloc::string::String, Vec<u8>)],
 ) -> crate::Vault<crate::MemoryTarget> {
-    block_on(crate::Vault::open(target_with(packs, files), &test_seed())).unwrap()
+    block_on(crate::Vault::open(
+        target_with(packs, files),
+        nilperit_crypto::Keys::from_seed(&test_seed()),
+    ))
+    .unwrap()
 }
 
 /// Opens a journal (the cipher suite `none`) in memory, with the given packs and extra files.
@@ -308,7 +312,11 @@ pub fn journal_with(
     for (path, bytes) in files {
         target.insert(path, bytes.clone());
     }
-    block_on(crate::Vault::open(target, &test_seed())).unwrap()
+    block_on(crate::Vault::open(
+        target,
+        nilperit_crypto::Keys::from_seed(&test_seed()),
+    ))
+    .unwrap()
 }
 
 /// The same vault as `vault_with`, opened as a node opens it: without the read key.
@@ -317,12 +325,12 @@ pub fn node_vault_with(
     files: &[(alloc::string::String, Vec<u8>)],
 ) -> crate::Vault<crate::MemoryTarget> {
     let seed = test_seed();
-    let keys = crate::Keys::for_node(
+    let keys = nilperit_crypto::Keys::for_node(
         seed.writer_key(),
         seed.read_key().public_key(),
         &seed.dedup_key(),
     );
-    block_on(crate::Vault::open_with(target_with(packs, files), keys)).unwrap()
+    block_on(crate::Vault::open(target_with(packs, files), keys)).unwrap()
 }
 
 fn target_with(packs: &[&[u8]], files: &[(alloc::string::String, Vec<u8>)]) -> crate::MemoryTarget {

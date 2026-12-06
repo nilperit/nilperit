@@ -284,10 +284,11 @@ impl<'a> PackBuilder<'a> {
 mod tests {
     use super::*;
     use crate::test_util::{TestRng, block_on, unhex};
+    use nilperit_crypto::Keys;
     use nilperit_crypto::{DedupKey, RootSeed, WriterKey};
     use nilperit_format::object_type::{CHUNK, CONTENT_OBJECT, DELTA_ENTRY, ITEM_RECORD};
     use nilperit_reader::layout::pack_path;
-    use nilperit_reader::{Keys, MemoryTarget, ObjectReadError, Pack};
+    use nilperit_reader::{MemoryTarget, ObjectReadError, Pack};
 
     #[test]
     fn an_object_above_the_limit_is_too_large_and_the_limit_itself_is_not() {
@@ -311,9 +312,13 @@ mod tests {
         let seed = seed();
         let target = MemoryTarget::new();
         target.insert(&pack_path(&pack.name), pack.bytes.clone());
-        let opened = block_on(Pack::open(&target, pack.name, Some(&seed.writer_key())))
-            .expect("the pack opens");
-        (target, opened, Keys::from_seed(&seed))
+        let opened = block_on(Pack::open(
+            &target,
+            pack.name,
+            Some(&Keys::from_seed(&seed)),
+        ))
+        .expect("the pack opens");
+        (target, opened, nilperit_crypto::Keys::from_seed(&seed))
     }
 
     fn read(
@@ -486,7 +491,7 @@ mod tests {
         );
         assert!(matches!(
             read(&target, &opened, &wrong, &id, CHUNK),
-            Err(ObjectReadError::Seal(_))
+            Err(ObjectReadError::Seal)
         ));
         assert_eq!(
             read(&target, &opened, &keys, &id, CHUNK).unwrap(),
@@ -525,7 +530,7 @@ mod tests {
                 .iter()
                 .all(|entry| entry.key_class.is_none())
         );
-        let keys = Keys::from_seed(&seed);
+        let keys = nilperit_crypto::Keys::from_seed(&seed);
         assert_eq!(
             read(&target, &opened, &keys, &chunk, CHUNK).unwrap(),
             b"secret"
