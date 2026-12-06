@@ -32,7 +32,7 @@ pub mod object_table;
 pub mod object_type;
 pub mod pack;
 pub mod snapshot_header;
-pub mod vault_config;
+pub mod store_config;
 
 pub use canonical::CanonicalError;
 pub use content_object::{ContentObject, ObjectError};
@@ -41,7 +41,7 @@ pub use envelope::{Envelope, EnvelopeError};
 pub use hash::ContentHasher;
 pub use ids::{
     ContentHash, HASH_LEN, HolderId, ItemKey, ObjectId, PackName, SHORT_ID_LEN, SnapshotId,
-    SourceId, VaultId,
+    SourceId, StoreId,
 };
 pub use item_record::ItemRecord;
 pub use keyring::{Keyring, KeyringError};
@@ -51,6 +51,6 @@ pub use pack::{
     CipherSuite, Footer, Header, MAX_OBJECT_SIZE, PackClass, PackError, Trailer, plain_check_value,
 };
 pub use snapshot_header::{SnapshotHeader, Statistics};
-pub use vault_config::{
-    ChunkingProfile, VaultConfig, VaultEssentials, join_config_file, split_config_file,
+pub use store_config::{
+    ChunkingProfile, StoreConfig, StoreEssentials, join_config_file, split_config_file,
 };

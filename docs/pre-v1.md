@@ -35,7 +35,7 @@ Items that the toolbox and encryption per target add. Items marked **decided** w
 - **The topology record.** A record in every vault that names the other places where replicas live, for recovery without a central service. Direction (not decided): seed-derived network identities, a rendezvous key published on the BitTorrent Mainline DHT (`pkarr`), physical media, and an optional hosted directory that is never the only path.
 - **The wire formats of the item stream and the object stream.** Also: how the object stream carries condemnation records, how a vault confirms that data is stored (the "vaulted" mark), and the encrypted, authenticated transport (planned: QUIC with `iroh`, which needs an audit check).
 - **Collector registration and revocation.** A collector must prove to a journal that the owner allowed it. The idea is an owner key that derives from the seed, with registration and revocation records. Not designed.
-- **Names in the code.** The format now says *journal chain*, *store config* and *store ID*, *cipher suite*. The code, the schema and some tests still use the old words.
+- **Names in the code.** The code says *store config*, *store ID* and *cipher suite* now. Where it says "journal" for the chain of one source (*journal chain* in the format), it still uses the old word.
 - **Accepted risk: a plain journal.** It holds history that the source may have deleted, and it may combine several sources. Anyone who gets the machine gets all of it. The machine should use full-disk encryption (ADR 0021).
 
 ## Parked format decisions

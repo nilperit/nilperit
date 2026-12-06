@@ -11,8 +11,8 @@ use nilperit_crypto::{AeadKey, ReadKey, RootSeed, WriterKey, config_mac, encrypt
 use nilperit_format::pack::{CipherSuite, FOOTER_SIZE, HASH_BLAKE3, check_value};
 use nilperit_format::{
     ChunkingProfile, Compression, DeltaEntry, Footer, Header, KeyClass, ObjectId, ObjectTable,
-    ObjectTableEntry, PackClass, PackName, SnapshotHeader, SnapshotId, SourceId, Trailer,
-    VaultConfig, VaultEssentials, VaultId, join_config_file, plain_check_value,
+    ObjectTableEntry, PackClass, PackName, SnapshotHeader, SnapshotId, SourceId, StoreConfig,
+    StoreEssentials, StoreId, Trailer, join_config_file, plain_check_value,
 };
 use x_wing::kem::common::rand_core::{TryCryptoRng, TryRng};
 
@@ -225,12 +225,12 @@ pub fn build_pack_with(
     (pack, ids)
 }
 
-/// A sealed vault config for the root seed.
-pub fn config(seed: &RootSeed, sequence: u64, vault_id: u8) -> VaultConfig {
-    VaultConfig {
-        essentials: VaultEssentials {
+/// A sealed store config for the root seed.
+pub fn config(seed: &RootSeed, sequence: u64, store_id: u8) -> StoreConfig {
+    StoreConfig {
+        essentials: StoreEssentials {
             format_version: 0,
-            vault_id: VaultId::from_bytes([vault_id; 16]),
+            store_id: StoreId::from_bytes([store_id; 16]),
             cipher_suite: CipherSuite::Sealed,
             hash: HASH_BLAKE3.to_string(),
             read_public_key: Some(seed.read_key().public_key().to_bytes().to_vec()),
@@ -247,21 +247,21 @@ pub fn config(seed: &RootSeed, sequence: u64, vault_id: u8) -> VaultConfig {
 }
 
 /// The config of a journal: the cipher suite `none`, and no read public key.
-pub fn plain_config(sequence: u64, vault_id: u8) -> VaultConfig {
-    let mut config = config(&test_seed(), sequence, vault_id);
+pub fn plain_config(sequence: u64, store_id: u8) -> StoreConfig {
+    let mut config = config(&test_seed(), sequence, store_id);
     config.essentials.cipher_suite = CipherSuite::None;
     config.essentials.read_public_key = None;
     config
 }
 
 /// The bytes of the config file of a journal: the map and its check value.
-pub fn plain_config_file(config: &VaultConfig) -> Vec<u8> {
+pub fn plain_config_file(config: &StoreConfig) -> Vec<u8> {
     let map = config.encode().unwrap();
     join_config_file(&map, &plain_check_value(&map)).unwrap()
 }
 
 /// The bytes of a config file that `seed` authenticates.
-pub fn file_with_key(config: &VaultConfig, seed: &RootSeed) -> Vec<u8> {
+pub fn file_with_key(config: &StoreConfig, seed: &RootSeed) -> Vec<u8> {
     let map = config.encode().unwrap();
     let mac = config_mac(&seed.writer_key().config_mac_key(), &map);
     join_config_file(&map, &mac).unwrap()
@@ -278,12 +278,12 @@ pub fn pack_name(bytes: &[u8]) -> PackName {
 }
 
 /// Opens a vault in memory, with the given packs and extra files. The vault
-/// config is valid for `test_seed()` and its vault ID is 1.
+/// config is valid for `test_seed()` and its store ID is 1.
 pub fn vault_with(
     packs: &[&[u8]],
     files: &[(alloc::string::String, Vec<u8>)],
-) -> crate::Vault<crate::MemoryTarget> {
-    block_on(crate::Vault::open(
+) -> crate::Store<crate::MemoryTarget> {
+    block_on(crate::Store::open(
         target_with(packs, files),
         nilperit_crypto::Keys::from_seed(&test_seed()),
     ))
@@ -295,7 +295,7 @@ pub fn vault_with(
 pub fn journal_with(
     packs: &[&[u8]],
     files: &[(alloc::string::String, Vec<u8>)],
-) -> crate::Vault<crate::MemoryTarget> {
+) -> crate::Store<crate::MemoryTarget> {
     let target = crate::MemoryTarget::new();
     target.insert(
         crate::layout::CONFIG_A,
@@ -307,7 +307,7 @@ pub fn journal_with(
     for (path, bytes) in files {
         target.insert(path, bytes.clone());
     }
-    block_on(crate::Vault::open(
+    block_on(crate::Store::open(
         target,
         nilperit_crypto::Keys::from_seed(&test_seed()),
     ))
@@ -318,10 +318,10 @@ pub fn journal_with(
 pub fn node_vault_with(
     packs: &[&[u8]],
     files: &[(alloc::string::String, Vec<u8>)],
-) -> crate::Vault<crate::MemoryTarget> {
+) -> crate::Store<crate::MemoryTarget> {
     let seed = test_seed();
     let keys = nilperit_crypto::Keys::for_node(seed.writer_key(), seed.read_key().public_key());
-    block_on(crate::Vault::open(target_with(packs, files), keys)).unwrap()
+    block_on(crate::Store::open(target_with(packs, files), keys)).unwrap()
 }
 
 fn target_with(packs: &[&[u8]], files: &[(alloc::string::String, Vec<u8>)]) -> crate::MemoryTarget {
@@ -357,7 +357,7 @@ pub fn header(
         journal_entry: entry,
         journal_sequence: sequence,
         statistics: None,
-        vault: config(&test_seed(), 1, 1).essentials,
+        store: config(&test_seed(), 1, 1).essentials,
     }
 }
 

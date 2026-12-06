@@ -112,7 +112,7 @@ fn status(progress: Progress) -> Status {
         )
     };
     match progress {
-        Progress::OpeningVault => Status::step("Opening the journal"),
+        Progress::OpeningStore => Status::step("Opening the journal"),
         Progress::ReplayingJournal => Status::step("Reading the journal"),
         Progress::ReadingSource => Status::step("Listing the folder"),
         Progress::Reading(counts) => transfer("Backing up", counts),

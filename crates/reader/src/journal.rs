@@ -5,8 +5,8 @@
 
 use crate::index::PackIndex;
 use crate::pack::ObjectReadError;
+use crate::store::Store;
 use crate::target::Target;
-use crate::vault::Vault;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::fmt;
@@ -60,7 +60,7 @@ pub struct SourceState {
     pub items: BTreeMap<ItemKey, ItemState>,
 }
 
-impl<T: Target> Vault<T> {
+impl<T: Target> Store<T> {
     /// Replays the journal that a snapshot header names, and returns the state of
     /// the source.
     ///

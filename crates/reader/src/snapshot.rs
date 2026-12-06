@@ -2,8 +2,8 @@
 //! (format.md 5.9 and 5.5.8).
 
 use crate::layout::{SNAPSHOTS_DIR, parse_snapshot_path, snapshot_path};
+use crate::store::Store;
 use crate::target::{Target, TargetError};
-use crate::vault::Vault;
 use alloc::vec::Vec;
 use core::fmt;
 use nilperit_format::pack::CHECK_VALUE_SIZE;
@@ -88,7 +88,7 @@ impl Snapshots {
     }
 }
 
-impl<T: Target> Vault<T> {
+impl<T: Target> Store<T> {
     /// Reads every file in `snapshots/` and keeps the valid snapshot headers.
     ///
     /// Only a failure to list the directory is an error. A file that the reader
@@ -145,7 +145,7 @@ impl<T: Target> Vault<T> {
         if header.snapshot_id != *id {
             return Err(SnapshotRejected::WrongName);
         }
-        if header.vault.vault_id != self.config().essentials.vault_id {
+        if header.store.store_id != self.config().essentials.store_id {
             return Err(SnapshotRejected::WrongVault);
         }
         Ok(header)
@@ -246,7 +246,7 @@ mod tests {
 
         // Another vault (5.9.5).
         let mut foreign = header(1, 0x54, 1_000, id(3), 3);
-        foreign.vault.vault_id = nilperit_format::VaultId::from_bytes([9; 16]);
+        foreign.store.store_id = nilperit_format::StoreId::from_bytes([9; 16]);
 
         // A damaged tag, and bytes that are no snapshot header.
         let mut damaged = snapshot_entry(&header(1, 0x55, 1_000, id(4), 4));
@@ -306,7 +306,7 @@ mod tests {
 
     fn journal_header(snapshot: u8, entry: ObjectId, sequence: u64) -> SnapshotHeader {
         SnapshotHeader {
-            vault: plain_config(1, 1).essentials,
+            store: plain_config(1, 1).essentials,
             ..header(1, snapshot, 1_000, entry, sequence)
         }
     }
@@ -377,7 +377,7 @@ mod tests {
         ));
         // A header of another store in a journal.
         let mut foreign = journal_header(0x62, id(2), 2);
-        foreign.vault.vault_id = nilperit_format::VaultId::from_bytes([9; 16]);
+        foreign.store.store_id = nilperit_format::StoreId::from_bytes([9; 16]);
         let files = [plain_entry(&foreign)];
         let snapshots = block_on(journal_with(&[], &files).read_snapshots()).unwrap();
         assert!(matches!(

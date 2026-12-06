@@ -103,9 +103,9 @@ mod tests {
     use nilperit_format::object_type::{CHUNK, CONTENT_OBJECT, DELTA_ENTRY, ITEM_RECORD};
     use nilperit_format::{
         Change, ContentHash, ContentObject, DeltaEntry, ItemKey, ItemRecord, ObjectId, SnapshotId,
-        SourceId, VaultEssentials,
+        SourceId, StoreEssentials,
     };
-    use nilperit_reader::{MemoryTarget, Target, Vault};
+    use nilperit_reader::{MemoryTarget, Store, Target};
 
     const SOURCE: SourceId = SourceId::from_bytes([1; 16]);
     const NOW: i64 = 1_700_000_000_000;
@@ -138,7 +138,7 @@ mod tests {
     /// Returns the object ID of the new entry.
     fn sync(
         target: &MemoryTarget,
-        essentials: &VaultEssentials,
+        essentials: &StoreEssentials,
         parent: Option<(ObjectId, u64)>,
         files: &[(&str, &[u8])],
         deleted: &[&str],
@@ -219,7 +219,7 @@ mod tests {
             journal_entry: entry_id,
             journal_sequence: sequence,
             statistics: None,
-            vault: essentials.clone(),
+            store: essentials.clone(),
         };
         let lock = lock(target);
         commit_all(&lock, &[pack], &header, || NOW).unwrap();
@@ -232,9 +232,9 @@ mod tests {
         (state.sequence, state.files)
     }
 
-    fn new_journal(target: &MemoryTarget, rng: &mut TestRng) -> VaultEssentials {
+    fn new_journal(target: &MemoryTarget, rng: &mut TestRng) -> StoreEssentials {
         block_on(create_journal(target, rng)).unwrap();
-        block_on(Vault::open_journal(target))
+        block_on(Store::open_journal(target))
             .unwrap()
             .config()
             .essentials
@@ -294,7 +294,7 @@ mod tests {
     /// Packs and a snapshot header for the order tests: two data packs, one metadata
     /// pack, in the order metadata, data, data.
     fn some_packs(
-        essentials: &VaultEssentials,
+        essentials: &StoreEssentials,
         rng: &mut TestRng,
     ) -> (Vec<BuiltPack>, SnapshotHeader) {
         let build = |class: PackClass, text: &[u8], rng: &mut TestRng| {
@@ -316,7 +316,7 @@ mod tests {
             journal_entry: ObjectId::from_bytes([5; 32]),
             journal_sequence: 1,
             statistics: None,
-            vault: essentials.clone(),
+            store: essentials.clone(),
         };
         (packs, header)
     }
@@ -358,7 +358,7 @@ mod tests {
             );
 
             // No snapshot header: a reader sees no new data.
-            let vault = block_on(Vault::open_journal(&target)).unwrap();
+            let vault = block_on(Store::open_journal(&target)).unwrap();
             let snapshots = block_on(vault.read_snapshots()).unwrap();
             assert!(snapshots.headers().is_empty(), "{working_writes}");
             // The packs that were written are orphans: valid, and not an error.
@@ -390,7 +390,7 @@ mod tests {
         ))
         .unwrap();
         commit_all(&held, &packs, &header, || later).unwrap();
-        let vault = block_on(Vault::open_journal(&target)).unwrap();
+        let vault = block_on(Store::open_journal(&target)).unwrap();
         assert_eq!(
             block_on(vault.read_snapshots()).unwrap().headers(),
             [header]
@@ -418,7 +418,7 @@ mod tests {
 
         let result = commit_all(&held, &packs, &header, || later);
         assert!(matches!(result, Err(CommitError::Lock(LockError::Lost))));
-        let vault = block_on(Vault::open_journal(&target)).unwrap();
+        let vault = block_on(Store::open_journal(&target)).unwrap();
         assert_eq!(block_on(vault.scan_packs()).unwrap().packs().count(), 0);
         assert!(
             block_on(vault.read_snapshots())

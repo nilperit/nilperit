@@ -53,7 +53,7 @@ mod tests {
     use nilperit_format::object_type::{CHUNK, DELTA_ENTRY};
     use nilperit_format::{DeltaEntry, PackClass, SnapshotId, SourceId};
     use nilperit_journal::{PackBuilder, WriterLock, commit};
-    use nilperit_reader::{MemoryTarget, Vault};
+    use nilperit_reader::{MemoryTarget, Store};
 
     #[test]
     fn a_sealed_commit_is_a_vault_that_the_reader_reads() {
@@ -62,7 +62,7 @@ mod tests {
         let target = MemoryTarget::new();
         let mut rng = TestRng::new(1);
         block_on(create_vault(&target, &seed, &mut rng)).unwrap();
-        let essentials = block_on(Vault::open(&target, Keys::from_seed(&seed)))
+        let essentials = block_on(Store::open(&target, Keys::from_seed(&seed)))
             .unwrap()
             .config()
             .essentials
@@ -96,7 +96,7 @@ mod tests {
             journal_entry: entry_id,
             journal_sequence: 1,
             statistics: None,
-            vault: essentials,
+            store: essentials,
         };
         let file = sealed_header_file(&credential, &header, &mut rng).unwrap();
         // The file is encrypted: the source ID does not show.
@@ -108,7 +108,7 @@ mod tests {
         // An owner reads the header and the pack. A vault with no read key reads the header
         // too: it is a W object.
         for keys in [Keys::from_seed(&seed), credential.reader_keys()] {
-            let vault = block_on(Vault::open(&target, keys)).unwrap();
+            let vault = block_on(Store::open(&target, keys)).unwrap();
             let snapshots = block_on(vault.read_snapshots()).unwrap();
             assert!(snapshots.skipped().is_empty());
             assert_eq!(snapshots.headers(), std::slice::from_ref(&header));

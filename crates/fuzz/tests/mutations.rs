@@ -72,7 +72,7 @@ mutation_tests!(
     item_record,
     delta_entry,
     snapshot_header,
-    vault_config,
+    store_config,
     lock_file,
     object_table,
     pack_parts,
@@ -92,7 +92,7 @@ fn every_check_has_a_test_and_seeds() {
         "item_record",
         "delta_entry",
         "snapshot_header",
-        "vault_config",
+        "store_config",
         "lock_file",
         "object_table",
         "pack_parts",
@@ -121,7 +121,7 @@ fn the_packs_of_the_seeds_are_the_packs_of_the_vectors() {
 fn the_seeds_are_accepted_by_the_decoders_that_they_are_for() {
     use nilperit_format::{
         CipherSuite, ContentObject, DeltaEntry, Envelope, ItemRecord, LockFile, ObjectTable,
-        SnapshotHeader, VaultConfig,
+        SnapshotHeader, StoreConfig,
     };
     for (name, accepted) in [
         (
@@ -163,7 +163,7 @@ fn the_seeds_are_accepted_by_the_decoders_that_they_are_for() {
         assert!(accepted, "a seed of {name} is not valid input");
     }
     // The first seed of a config is a map, the second is the file with a MAC.
-    assert!(VaultConfig::decode(&seeds("vault_config")[0]).is_ok());
+    assert!(StoreConfig::decode(&seeds("store_config")[0]).is_ok());
 }
 
 fn all(seeds: Vec<Vec<u8>>, accepts: impl Fn(&[u8]) -> bool) -> bool {

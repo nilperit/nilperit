@@ -3,7 +3,7 @@
 use crate::credential::Credential;
 use nilperit_crypto::{RootSeed, config_mac};
 use nilperit_format::pack::{CipherSuite, FORMAT_VERSION, HASH_BLAKE3};
-use nilperit_format::{VaultEssentials, VaultId};
+use nilperit_format::{StoreEssentials, StoreId};
 use nilperit_journal::{InitError, WriteTarget, create_store};
 use rand_core::CryptoRng;
 
@@ -17,11 +17,11 @@ pub async fn create_vault<T: WriteTarget, R: CryptoRng>(
     target: &T,
     seed: &RootSeed,
     rng: &mut R,
-) -> Result<VaultId, InitError> {
+) -> Result<StoreId, InitError> {
     let credential = Credential::from_seed(seed);
-    let essentials = |vault_id| VaultEssentials {
+    let essentials = |store_id| StoreEssentials {
         format_version: FORMAT_VERSION,
-        vault_id,
+        store_id,
         cipher_suite: CipherSuite::Sealed,
         hash: HASH_BLAKE3.into(),
         read_public_key: Some(credential.read_public_key().to_bytes().to_vec()),
@@ -37,7 +37,7 @@ mod tests {
     use nilperit_crypto::Keys;
     use nilperit_journal::create_journal;
     use nilperit_reader::layout::{CONFIG_A, CONFIG_B};
-    use nilperit_reader::{MemoryTarget, Target, Vault, VaultError};
+    use nilperit_reader::{MemoryTarget, Store, StoreError, Target};
 
     fn seed() -> RootSeed {
         RootSeed::from_bytes([7; 32])
@@ -47,9 +47,9 @@ mod tests {
     fn makes_a_vault_that_the_reader_opens_with_the_keys_of_the_seed() {
         let target = MemoryTarget::new();
         let id = block_on(create_vault(&target, &seed(), &mut TestRng::new(1))).unwrap();
-        let vault = block_on(Vault::open(&target, Keys::from_seed(&seed()))).unwrap();
+        let vault = block_on(Store::open(&target, Keys::from_seed(&seed()))).unwrap();
         let config = vault.config();
-        assert_eq!(config.essentials.vault_id, id);
+        assert_eq!(config.essentials.store_id, id);
         assert_eq!(config.sequence, 1);
         assert_eq!(config.essentials.cipher_suite, CipherSuite::Sealed);
         assert_eq!(
@@ -62,8 +62,8 @@ mod tests {
             block_on(target.read(CONFIG_B)).unwrap()
         );
         assert!(matches!(
-            block_on(Vault::open_journal(&target)),
-            Err(VaultError::NoValidConfig)
+            block_on(Store::open_journal(&target)),
+            Err(StoreError::NoValidConfig)
         ));
     }
 
@@ -73,8 +73,8 @@ mod tests {
         block_on(create_vault(&target, &seed(), &mut TestRng::new(1))).unwrap();
         let other = RootSeed::from_bytes([8; 32]);
         assert!(matches!(
-            block_on(Vault::open(&target, Keys::from_seed(&other))),
-            Err(VaultError::NoValidConfig)
+            block_on(Store::open(&target, Keys::from_seed(&other))),
+            Err(StoreError::NoValidConfig)
         ));
     }
 

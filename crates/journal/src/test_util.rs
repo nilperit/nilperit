@@ -128,7 +128,7 @@ impl WriteTarget for Flaky<'_> {
 
 use crate::connector::{Changes, Connector, ConnectorError, SourceItem};
 use nilperit_format::SourceId;
-use nilperit_reader::Vault;
+use nilperit_reader::Store;
 use std::io::{self, Cursor};
 
 /// A source that is a list in memory.
@@ -212,7 +212,7 @@ pub struct State {
 /// Reads a source the way a restore does. `None` when the source has no snapshot
 /// header.
 pub fn read_state(target: &MemoryTarget, source: &SourceId) -> Option<State> {
-    let vault = block_on(Vault::open_journal(target)).unwrap();
+    let vault = block_on(Store::open_journal(target)).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert!(index.skipped().is_empty());
     let snapshots = block_on(vault.read_snapshots()).unwrap();

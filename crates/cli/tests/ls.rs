@@ -5,7 +5,7 @@ mod common;
 use common::{Made, TempDir, block_on, env, init, nilperit, write};
 use nilperit_format::SourceId;
 use nilperit_journal::source_id;
-use nilperit_reader::Vault;
+use nilperit_reader::Store;
 use nilperit_reader::layout::pack_path;
 use nilperit_target_fs::FsTarget;
 use std::fs;
@@ -181,7 +181,7 @@ fn damage_is_reported_and_the_rest_of_the_journal_is_listed() {
     // Damage one item record: flip a byte inside its packed object. The pack, its table
     // and its footer stay valid, so the other items can still be read.
     let target = FsTarget::new(&made.journal);
-    let vault = block_on(Vault::open_journal(&target)).unwrap();
+    let vault = block_on(Store::open_journal(&target)).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let (pack, entry) = index
         .packs()

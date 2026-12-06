@@ -46,7 +46,7 @@ fn range32(start: u8) -> [u8; 32] {
     core::array::from_fn(|i| start + i as u8)
 }
 
-// ---- A.9: keys and the vault config
+// ---- A.9: keys and the store config
 const A9_WORDS: &str = "pass artist pottery enable foil fatigue pencil crystal produce grace hill garage arch sun solution note repeat saddle common install rookie gain wife theme";
 const A9_WRITER: &str = "602b54db5ed2a3c74b36a568b852de6a126d2dec9b1971ea7c1f3ec4cf422c6c";
 const A9_READ: &str = "e943a3cea78674c96b2354ec08caf3064ed001589a3919e75e59a4af2a333b77";

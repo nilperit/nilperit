@@ -25,7 +25,7 @@ use nilperit_format::pack::{
 use nilperit_format::{
     Compression, ContentObject, DeltaEntry, Envelope, Footer, Header, ItemRecord, KeyClass,
     LockFile, ObjectId, ObjectTable, ObjectTableEntry, PackClass, PackName, SnapshotHeader,
-    Trailer, VaultConfig, canonical, join_config_file, split_config_file,
+    StoreConfig, Trailer, canonical, join_config_file, split_config_file,
 };
 use nilperit_journal::chunking::{ChunkReader, Fixed};
 use nilperit_reader::layout::pack_path;
@@ -115,8 +115,8 @@ pub fn snapshot_header(data: &[u8]) {
     decoder(data, SnapshotHeader::decode, |v| v.encode());
 }
 
-pub fn vault_config(data: &[u8]) {
-    decoder(data, VaultConfig::decode, |v| v.encode());
+pub fn store_config(data: &[u8]) {
+    decoder(data, StoreConfig::decode, |v| v.encode());
     // A config file is the map and a MAC (format.md 7.2.1).
     if let Ok((map, mac)) = split_config_file(data) {
         let joined = join_config_file(map, &mac).expect("a file that was split can be joined");
@@ -515,7 +515,7 @@ pub const TARGETS: &[(&str, Check)] = &[
     ("item_record", item_record),
     ("delta_entry", delta_entry),
     ("snapshot_header", snapshot_header),
-    ("vault_config", vault_config),
+    ("store_config", store_config),
     ("lock_file", lock_file),
     ("object_table", object_table),
     ("pack_parts", pack_parts),

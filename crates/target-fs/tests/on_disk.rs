@@ -6,7 +6,7 @@ use nilperit_journal::{
     source_id, sync,
 };
 use nilperit_reader::layout::LOCK_PATH;
-use nilperit_reader::{Target, Vault};
+use nilperit_reader::{Store, Target};
 use nilperit_target_fs::FsTarget;
 use std::convert::Infallible;
 use std::fs;
@@ -121,7 +121,7 @@ fn bytes(seed: u8, length: usize) -> Vec<u8> {
 
 /// Reads every item of the source, as a restore does.
 fn read_all(target: &FsTarget, source: &nilperit_format::SourceId) -> Vec<(String, Vec<u8>)> {
-    let vault = block_on(Vault::open_journal(target.clone())).unwrap();
+    let vault = block_on(Store::open_journal(target.clone())).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert!(index.skipped().is_empty());
     let snapshots = block_on(vault.read_snapshots()).unwrap();
@@ -288,7 +288,7 @@ fn a_damaged_pack_on_disk_is_skipped_and_the_rest_stays_readable() {
     content[last] ^= 1;
     fs::write(&victim, content).unwrap();
 
-    let vault = block_on(Vault::open_journal(target.clone())).unwrap();
+    let vault = block_on(Store::open_journal(target.clone())).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     assert_eq!(index.skipped().len(), 1);
     assert_eq!(index.packs().count(), packs.len() - 1);

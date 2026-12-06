@@ -1,4 +1,4 @@
-//! The MAC of the vault config (format.md 3.3.8 and 7.2.1).
+//! The MAC of the store config (format.md 3.3.8 and 7.2.1).
 
 pub use crate::keys::MacKey;
 

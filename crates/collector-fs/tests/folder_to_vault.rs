@@ -4,7 +4,7 @@
 use nilperit_collector_fs::{FolderConnector, Symlinks};
 use nilperit_format::SourceId;
 use nilperit_journal::{SyncOptions, SyncReport, WriterLock, create_journal, source_id, sync};
-use nilperit_reader::Vault;
+use nilperit_reader::Store;
 use nilperit_target_fs::FsTarget;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -150,7 +150,7 @@ impl Setup {
 
     /// What a restore finds: native ID, bytes and metadata of each item.
     fn read_all(&self) -> BTreeMap<Vec<u8>, Restored> {
-        let vault = block_on(Vault::open_journal(self.target.clone())).unwrap();
+        let vault = block_on(Store::open_journal(self.target.clone())).unwrap();
         let index = block_on(vault.scan_packs()).unwrap();
         assert!(index.skipped().is_empty());
         let snapshots = block_on(vault.read_snapshots()).unwrap();

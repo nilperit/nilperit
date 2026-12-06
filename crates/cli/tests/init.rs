@@ -5,7 +5,7 @@ mod common;
 use common::{Outcome, TempDir, block_on, env, journal_id, nilperit};
 use nilperit_cli::Environment;
 use nilperit_format::CipherSuite;
-use nilperit_reader::Vault;
+use nilperit_reader::Store;
 use nilperit_target_fs::FsTarget;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,9 +40,9 @@ fn init_makes_a_journal_that_opens_with_no_key() {
     assert_eq!(outcome.err, "");
 
     // No key opens it, and it names no key: the cipher suite is `none`.
-    let opened = block_on(Vault::open_journal(FsTarget::new(&journal))).unwrap();
+    let opened = block_on(Store::open_journal(FsTarget::new(&journal))).unwrap();
     assert_eq!(
-        opened.config().essentials.vault_id.to_string(),
+        opened.config().essentials.store_id.to_string(),
         journal_id(&outcome.out)
     );
     assert_eq!(opened.config().essentials.cipher_suite, CipherSuite::None);
@@ -147,7 +147,7 @@ fn the_program_runs_as_a_process() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(block_on(Vault::open_journal(FsTarget::new(&journal))).is_ok());
+    assert!(block_on(Store::open_journal(FsTarget::new(&journal))).is_ok());
 
     // Run again: an error, exit status 1, and a message.
     let again = std::process::Command::new(env!("CARGO_BIN_EXE_nilperit"))

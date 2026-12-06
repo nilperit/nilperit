@@ -17,7 +17,7 @@ use crate::fields::{
     Fields, read_array, read_bytes, read_text, read_u32, read_u64, write_array, write_bytes,
     write_map, write_text, write_u64,
 };
-use crate::ids::VaultId;
+use crate::ids::StoreId;
 use crate::pack::{CipherSuite, FORMAT_VERSION, HASH_BLAKE3, MAX_OBJECT_SIZE};
 
 /// The largest allowed config file, in bytes (format.md 7.2.1).
@@ -27,19 +27,19 @@ pub const MAC_SIZE: usize = 32;
 
 const KEY_FORMAT_VERSION: u64 = 1;
 const KEY_SEQUENCE: u64 = 2;
-const KEY_VAULT_ID: u64 = 3;
+const KEY_STORE_ID: u64 = 3;
 const KEY_CIPHER_SUITE: u64 = 4;
 const KEY_HASH: u64 = 5;
 const KEY_READ_PUBLIC_KEY: u64 = 6;
 const KEY_PROFILES: u64 = 7;
 
-/// The fields that the vault config and every snapshot header have (format.md 7.2.7).
+/// The fields that the store config and every snapshot header have (format.md 7.2.7).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VaultEssentials {
+pub struct StoreEssentials {
     /// The format version of the vault.
     pub format_version: u32,
-    /// The vault ID.
-    pub vault_id: VaultId,
+    /// The store ID.
+    pub store_id: StoreId,
     /// The cipher suite of all packs of the store.
     pub cipher_suite: CipherSuite,
     /// The name of the hash algorithm.
@@ -49,15 +49,15 @@ pub struct VaultEssentials {
     pub read_public_key: Option<Vec<u8>>,
 }
 
-impl VaultEssentials {
-    /// The fields with the numbers of the vault config map, in ascending order.
+impl StoreEssentials {
+    /// The fields with the numbers of the store config map, in ascending order.
     pub(crate) fn fields(&self) -> Vec<(u64, Vec<u8>)> {
         let mut fields = alloc::vec![
             (
                 KEY_FORMAT_VERSION,
                 write_u64(u64::from(self.format_version))
             ),
-            (KEY_VAULT_ID, write_bytes(self.vault_id.as_bytes())),
+            (KEY_STORE_ID, write_bytes(self.store_id.as_bytes())),
             (KEY_CIPHER_SUITE, write_text(self.cipher_suite.name())),
             (KEY_HASH, write_text(&self.hash)),
         ];
@@ -104,7 +104,7 @@ impl VaultEssentials {
         }
         Ok(Self {
             format_version,
-            vault_id: VaultId::from_bytes(read_array(fields.require(KEY_VAULT_ID)?, KEY_VAULT_ID)?),
+            store_id: StoreId::from_bytes(read_array(fields.require(KEY_STORE_ID)?, KEY_STORE_ID)?),
             cipher_suite,
             hash,
             read_public_key,
@@ -132,11 +132,11 @@ pub struct ChunkingProfile {
     pub max_size: u32,
 }
 
-/// The vault config (format.md 7.2).
+/// The store config (format.md 7.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VaultConfig {
+pub struct StoreConfig {
     /// The essential fields.
-    pub essentials: VaultEssentials,
+    pub essentials: StoreEssentials,
     /// The config sequence. It is 1 when NilPerit creates the vault.
     pub sequence: u64,
     /// The table of chunking profiles. Only new profiles are added at the end
@@ -144,8 +144,8 @@ pub struct VaultConfig {
     pub chunking_profiles: Vec<ChunkingProfile>,
 }
 
-impl VaultConfig {
-    /// Encodes the map of the vault config. The MAC is not part of it.
+impl StoreConfig {
+    /// Encodes the map of the store config. The MAC is not part of it.
     pub fn encode(&self) -> Result<Vec<u8>, ObjectError> {
         self.check()?;
         let profiles: Vec<Vec<u8>> = self
@@ -172,14 +172,14 @@ impl VaultConfig {
         Ok(bytes)
     }
 
-    /// Decodes the map of a vault config. `map` is the config file without its MAC.
+    /// Decodes the map of a store config. `map` is the config file without its MAC.
     ///
     /// Ignores unknown keys (format.md 4.5). Rejects a format version that is
     /// newer than this code.
     pub fn decode(map: &[u8]) -> Result<Self, ObjectError> {
         canonical::check(map).map_err(|e| ObjectError::Envelope(EnvelopeError::NotCanonical(e)))?;
         let fields = Fields::of_map(map, 0)?;
-        let essentials = VaultEssentials::read(&fields)?;
+        let essentials = StoreEssentials::read(&fields)?;
         let sequence = read_u64(fields.require(KEY_SEQUENCE)?, KEY_SEQUENCE)?;
         let chunking_profiles = read_profiles(fields.require(KEY_PROFILES)?)?;
         let config = Self {
@@ -271,18 +271,18 @@ mod tests {
 
     use super::*;
 
-    fn essentials() -> VaultEssentials {
-        VaultEssentials {
+    fn essentials() -> StoreEssentials {
+        StoreEssentials {
             format_version: 0,
-            vault_id: VaultId::from_bytes([0x11; 16]),
+            store_id: StoreId::from_bytes([0x11; 16]),
             cipher_suite: CipherSuite::Sealed,
             hash: String::from("blake3"),
             read_public_key: Some(vec![9; 1216]),
         }
     }
 
-    fn plain_essentials() -> VaultEssentials {
-        VaultEssentials {
+    fn plain_essentials() -> StoreEssentials {
+        StoreEssentials {
             cipher_suite: CipherSuite::None,
             read_public_key: None,
             ..essentials()
@@ -299,8 +299,8 @@ mod tests {
         }
     }
 
-    fn config() -> VaultConfig {
-        VaultConfig {
+    fn config() -> StoreConfig {
+        StoreConfig {
             essentials: essentials(),
             sequence: 3,
             chunking_profiles: vec![profile(1), profile(2), profile(40)],
@@ -308,7 +308,7 @@ mod tests {
     }
 
     // A raw config map with the given sequence and profile table.
-    fn raw_map(essentials: &VaultEssentials, sequence: u64, profiles: &[Vec<u8>]) -> Vec<u8> {
+    fn raw_map(essentials: &StoreEssentials, sequence: u64, profiles: &[Vec<u8>]) -> Vec<u8> {
         let mut fields = essentials.fields();
         fields.push((KEY_SEQUENCE, write_u64(sequence)));
         fields.sort_by_key(|(k, _)| *k);
@@ -329,13 +329,13 @@ mod tests {
     #[test]
     fn round_trip() {
         let bytes = config().encode().unwrap();
-        assert_eq!(VaultConfig::decode(&bytes).unwrap(), config());
-        let empty = VaultConfig {
+        assert_eq!(StoreConfig::decode(&bytes).unwrap(), config());
+        let empty = StoreConfig {
             chunking_profiles: Vec::new(),
             ..config()
         };
         assert_eq!(
-            VaultConfig::decode(&empty.encode().unwrap()).unwrap(),
+            StoreConfig::decode(&empty.encode().unwrap()).unwrap(),
             empty
         );
         // A real read public key of 1216 bytes fits easily.
@@ -344,16 +344,16 @@ mod tests {
 
     #[test]
     fn encode_rejects_a_sequence_of_zero_and_bad_profile_ids() {
-        let rule = |c: VaultConfig| matches!(c.encode(), Err(ObjectError::Rule(_)));
-        assert!(rule(VaultConfig {
+        let rule = |c: StoreConfig| matches!(c.encode(), Err(ObjectError::Rule(_)));
+        assert!(rule(StoreConfig {
             sequence: 0,
             ..config()
         }));
-        assert!(rule(VaultConfig {
+        assert!(rule(StoreConfig {
             chunking_profiles: vec![profile(0)],
             ..config()
         }));
-        assert!(rule(VaultConfig {
+        assert!(rule(StoreConfig {
             chunking_profiles: vec![profile(2), profile(2)],
             ..config()
         }));
@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn decode_rejects_a_sequence_of_zero_and_bad_profile_ids() {
-        let rule = |map: Vec<u8>| matches!(VaultConfig::decode(&map), Err(ObjectError::Rule(_)));
+        let rule = |map: Vec<u8>| matches!(StoreConfig::decode(&map), Err(ObjectError::Rule(_)));
         assert!(!rule(raw_map(&essentials(), 1, &[raw_profile(1)])));
         assert!(rule(raw_map(&essentials(), 0, &[raw_profile(1)])));
         assert!(rule(raw_map(&essentials(), 1, &[raw_profile(0)])));
@@ -378,22 +378,22 @@ mod tests {
             max_size,
             ..profile(1)
         };
-        let rule = |c: VaultConfig| matches!(c.encode(), Err(ObjectError::Rule(_)));
+        let rule = |c: StoreConfig| matches!(c.encode(), Err(ObjectError::Rule(_)));
         // The limit itself is fine, one byte more is not.
-        let at_limit = VaultConfig {
+        let at_limit = StoreConfig {
             chunking_profiles: vec![with_max(MAX_OBJECT_SIZE)],
             ..config()
         };
         assert!(!rule(at_limit.clone()));
         assert_eq!(
-            VaultConfig::decode(&at_limit.encode().unwrap()).unwrap(),
+            StoreConfig::decode(&at_limit.encode().unwrap()).unwrap(),
             at_limit
         );
-        assert!(rule(VaultConfig {
+        assert!(rule(StoreConfig {
             chunking_profiles: vec![with_max(MAX_OBJECT_SIZE + 1)],
             ..config()
         }));
-        assert!(rule(VaultConfig {
+        assert!(rule(StoreConfig {
             chunking_profiles: vec![with_max(u32::MAX)],
             ..config()
         }));
@@ -406,7 +406,7 @@ mod tests {
             write_u64(u64::from(MAX_OBJECT_SIZE) + 1),
         ]);
         assert!(matches!(
-            VaultConfig::decode(&raw_map(&essentials(), 1, &[raw])),
+            StoreConfig::decode(&raw_map(&essentials(), 1, &[raw])),
             Err(ObjectError::Rule(_))
         ));
     }
@@ -416,7 +416,7 @@ mod tests {
         let mut newer = essentials();
         newer.format_version = 1;
         assert_eq!(
-            VaultConfig::decode(&raw_map(&newer, 1, &[])),
+            StoreConfig::decode(&raw_map(&newer, 1, &[])),
             Err(ObjectError::NewerFormat(1))
         );
         // A cipher suite that this code does not know. The raw map puts the name in the field.
@@ -427,13 +427,13 @@ mod tests {
         fields.sort_by_key(|(k, _)| *k);
         fields.push((KEY_PROFILES, write_array(&[])));
         assert_eq!(
-            VaultConfig::decode(&write_map(&fields)),
+            StoreConfig::decode(&write_map(&fields)),
             Err(ObjectError::UnknownAlgorithm)
         );
         let mut hash = essentials();
         hash.hash = String::from("sha256");
         assert_eq!(
-            VaultConfig::decode(&raw_map(&hash, 1, &[])),
+            StoreConfig::decode(&raw_map(&hash, 1, &[])),
             Err(ObjectError::UnknownAlgorithm)
         );
     }
@@ -441,35 +441,35 @@ mod tests {
     #[test]
     fn the_read_public_key_must_fit_the_cipher_suite() {
         // A sealed store without a read public key, and a store with `none` that has one.
-        let sealed_without = VaultEssentials {
+        let sealed_without = StoreEssentials {
             read_public_key: None,
             ..essentials()
         };
         assert_eq!(
-            VaultConfig::decode(&raw_map(&sealed_without, 1, &[])),
+            StoreConfig::decode(&raw_map(&sealed_without, 1, &[])),
             Err(ObjectError::MissingField(KEY_READ_PUBLIC_KEY))
         );
-        let plain_with = VaultEssentials {
+        let plain_with = StoreEssentials {
             cipher_suite: CipherSuite::None,
             ..essentials()
         };
         assert!(matches!(
-            VaultConfig::decode(&raw_map(&plain_with, 1, &[])),
+            StoreConfig::decode(&raw_map(&plain_with, 1, &[])),
             Err(ObjectError::Rule(_))
         ));
         // The same two rules for the essentials that a snapshot header repeats.
         let map = sealed_without.encode_map();
-        assert!(VaultEssentials::decode_map(&map, 9).is_err());
+        assert!(StoreEssentials::decode_map(&map, 9).is_err());
     }
 
     #[test]
     fn a_config_of_a_store_with_none_round_trips() {
-        let config = VaultConfig {
+        let config = StoreConfig {
             essentials: plain_essentials(),
             ..config()
         };
         let bytes = config.encode().unwrap();
-        assert_eq!(VaultConfig::decode(&bytes).unwrap(), config);
+        assert_eq!(StoreConfig::decode(&bytes).unwrap(), config);
         // No read public key: the map is small.
         assert!(bytes.len() < 100);
     }
@@ -478,23 +478,23 @@ mod tests {
     fn decode_rejects_bad_maps_and_missing_fields() {
         // Not deterministic CBOR: keys out of order, trailing bytes.
         assert!(matches!(
-            VaultConfig::decode(&[0xa2, 0x02, 0x00, 0x01, 0x00]),
+            StoreConfig::decode(&[0xa2, 0x02, 0x00, 0x01, 0x00]),
             Err(ObjectError::Envelope(EnvelopeError::NotCanonical(_)))
         ));
         let mut trailing = config().encode().unwrap();
         trailing.push(0);
         assert!(matches!(
-            VaultConfig::decode(&trailing),
+            StoreConfig::decode(&trailing),
             Err(ObjectError::Envelope(EnvelopeError::NotCanonical(_)))
         ));
         // Not a map.
-        assert_eq!(VaultConfig::decode(&[0x80]), Err(ObjectError::BadField(0)));
+        assert_eq!(StoreConfig::decode(&[0x80]), Err(ObjectError::BadField(0)));
         // A missing field (no profile table).
         let mut fields = essentials().fields();
         fields.push((KEY_SEQUENCE, write_u64(1)));
         fields.sort_by_key(|(k, _)| *k);
         assert_eq!(
-            VaultConfig::decode(&write_map(&fields)),
+            StoreConfig::decode(&write_map(&fields)),
             Err(ObjectError::MissingField(KEY_PROFILES))
         );
         // A profile with 4 items, and a size that does not fit in 32 bits.
@@ -505,7 +505,7 @@ mod tests {
             write_u64(0),
         ])]);
         assert_eq!(
-            VaultConfig::decode(&raw_map(&essentials(), 1, &[four])),
+            StoreConfig::decode(&raw_map(&essentials(), 1, &[four])),
             Err(ObjectError::BadField(KEY_PROFILES))
         );
         let big = write_array(&[
@@ -516,7 +516,7 @@ mod tests {
             write_u64(1 << 32),
         ]);
         assert_eq!(
-            VaultConfig::decode(&raw_map(&essentials(), 1, &[big])),
+            StoreConfig::decode(&raw_map(&essentials(), 1, &[big])),
             Err(ObjectError::BadField(KEY_PROFILES))
         );
     }
@@ -528,7 +528,7 @@ mod tests {
         fields.sort_by_key(|(k, _)| *k);
         fields.push((KEY_PROFILES, write_array(&[])));
         fields.push((99, write_text("future")));
-        assert!(VaultConfig::decode(&write_map(&fields)).is_ok());
+        assert!(StoreConfig::decode(&write_map(&fields)).is_ok());
     }
 
     #[test]

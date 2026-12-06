@@ -24,7 +24,7 @@ use nilperit_format::{
     PackClass, SnapshotHeader, SnapshotId, SourceId,
 };
 use nilperit_reader::TargetError;
-use nilperit_reader::{JournalError, PackIndex, Vault, VaultError};
+use nilperit_reader::{JournalError, PackIndex, Store, StoreError};
 use rand_core::CryptoRng;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -34,7 +34,7 @@ use std::io;
 #[derive(Clone, Debug)]
 pub struct SyncOptions {
     /// The ID of the chunking profile that the run uses (format.md 5.2). It must be in
-    /// the vault config.
+    /// the store config.
     pub chunking_profile: u32,
     /// The size at which a pack is closed, in bytes (format.md 6.1).
     pub pack_size: usize,
@@ -105,14 +105,14 @@ pub struct SyncReport {
 #[derive(Debug)]
 pub enum SyncError {
     /// The vault cannot be opened.
-    Vault(VaultError),
+    Store(StoreError),
     /// The target failed.
     Target(TargetError),
     /// The journal cannot be replayed.
     Journal(JournalError),
     /// The connector failed.
     Connector(ConnectorError),
-    /// The chunking profile is not in the vault config, or this writer cannot use it.
+    /// The chunking profile is not in the store config, or this writer cannot use it.
     ChunkingProfile(u32, Option<ChunkerError>),
     /// A pack cannot be built.
     Build(BuildError),
@@ -131,12 +131,12 @@ pub enum SyncError {
 impl fmt::Display for SyncError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Vault(e) => write!(f, "the vault cannot be opened: {e}"),
+            Self::Store(e) => write!(f, "the vault cannot be opened: {e}"),
             Self::Target(e) => e.fmt(f),
             Self::Journal(e) => write!(f, "the journal cannot be read: {e}"),
             Self::Connector(e) => e.fmt(f),
             Self::ChunkingProfile(id, None) => {
-                write!(f, "chunking profile {id} is not in the vault config")
+                write!(f, "chunking profile {id} is not in the store config")
             }
             Self::ChunkingProfile(id, Some(e)) => {
                 write!(f, "chunking profile {id} cannot be used: {e}")
@@ -164,7 +164,7 @@ macro_rules! from {
 }
 
 from! {
-    VaultError => Vault,
+    StoreError => Store,
     TargetError => Target,
     JournalError => Journal,
     ConnectorError => Connector,
@@ -232,8 +232,8 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<SyncReport, SyncError> {
     // What the vault holds now.
-    progress(Progress::OpeningVault);
-    let vault = Vault::open_journal(lock.target()).await?;
+    progress(Progress::OpeningStore);
+    let vault = Store::open_journal(lock.target()).await?;
 
     let index = vault.scan_packs().await?;
     let snapshots = vault.read_snapshots().await?;
@@ -292,7 +292,7 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
         },
         item_bytes: 0,
         lock,
-        vault: &vault,
+        store: &vault,
         index: &index,
         source,
         options,
@@ -425,7 +425,7 @@ struct Session<'a, T: WriteTarget, R> {
     /// The bytes of the item that the run reads now, as the progress has counted them.
     item_bytes: u64,
     lock: &'a WriterLock<'a, T>,
-    vault: &'a Vault<&'a T>,
+    store: &'a Store<&'a T>,
     index: &'a PackIndex,
     source: SourceId,
     options: &'a SyncOptions,
@@ -643,7 +643,7 @@ impl<'a, T: WriteTarget, R: CryptoRng> Session<'a, T, R> {
             journal_entry: entry_id,
             journal_sequence: sequence,
             statistics: None,
-            vault: self.vault.config().essentials.clone(),
+            store: self.store.config().essentials.clone(),
         };
         let header_file = plain_header_file(&header)?;
         commit(
@@ -1113,7 +1113,7 @@ mod tests {
         let (_, first) =
             run_with_progress(&target, source, &mut connector, &SyncOptions::default());
         // The first run has no journal to read.
-        assert_eq!(first[0], Progress::OpeningVault);
+        assert_eq!(first[0], Progress::OpeningStore);
         assert_eq!(first[1], Progress::ReadingSource);
         assert!(!first.contains(&Progress::ReplayingJournal));
         // The list is known before the first item is read.
@@ -1134,7 +1134,7 @@ mod tests {
         assert_eq!(
             second[..3],
             [
-                Progress::OpeningVault,
+                Progress::OpeningStore,
                 Progress::ReplayingJournal,
                 Progress::ReadingSource
             ]

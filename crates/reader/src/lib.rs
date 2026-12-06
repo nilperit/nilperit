@@ -28,10 +28,10 @@ pub mod memory_target;
 pub mod no_keys;
 pub mod pack;
 pub mod snapshot;
+pub mod store;
 pub mod target;
 #[cfg(test)]
 mod test_util;
-pub mod vault;
 
 pub use content::ContentError;
 pub use index::PackIndex;
@@ -40,5 +40,5 @@ pub use memory_target::MemoryTarget;
 pub use no_keys::NoKeys;
 pub use pack::{ObjectReadError, Pack, PackOpenError};
 pub use snapshot::{SnapshotRejected, Snapshots};
+pub use store::{Store, StoreError};
 pub use target::{Target, TargetError};
-pub use vault::{Vault, VaultError};

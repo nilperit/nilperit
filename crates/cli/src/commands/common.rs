@@ -4,7 +4,7 @@ use crate::error::CliError;
 use crate::exec::block_on;
 use crate::progress::{Reporter, Status};
 use nilperit_format::SourceId;
-use nilperit_reader::{PackIndex, Snapshots, Vault, VaultError};
+use nilperit_reader::{PackIndex, Snapshots, Store, StoreError};
 use nilperit_target_fs::FsTarget;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,8 +17,8 @@ pub fn now_ms() -> i64 {
 }
 
 /// A journal that is open for reading: the index of its packs and its snapshot headers.
-pub struct OpenVault {
-    pub vault: Vault<FsTarget>,
+pub struct OpenJournal {
+    pub store: Store<FsTarget>,
     pub index: PackIndex,
     pub snapshots: Snapshots,
 }
@@ -27,16 +27,19 @@ pub struct OpenVault {
 /// headers. A pack or a header that cannot be used does not stop this: the caller finds them
 /// in `index.skipped()` and `snapshots.skipped()` (damage stays local). A large journal takes
 /// time here, so the reporter tells the steps.
-pub fn open_vault(folder: &Path, reporter: &Reporter<'_, '_>) -> Result<OpenVault, CliError> {
+pub fn open_journal_folder(
+    folder: &Path,
+    reporter: &Reporter<'_, '_>,
+) -> Result<OpenJournal, CliError> {
     reporter.report(Status::step("Opening the journal"));
-    let vault = block_on(Vault::open_journal(FsTarget::new(folder))).map_err(CliError::Vault)?;
+    let vault = block_on(Store::open_journal(FsTarget::new(folder))).map_err(CliError::Store)?;
     reporter.report(Status::step("Reading the packs"));
-    let index = block_on(vault.scan_packs()).map_err(|e| CliError::Vault(VaultError::Target(e)))?;
+    let index = block_on(vault.scan_packs()).map_err(|e| CliError::Store(StoreError::Target(e)))?;
     reporter.report(Status::step("Reading the snapshots"));
     let snapshots =
-        block_on(vault.read_snapshots()).map_err(|e| CliError::Vault(VaultError::Target(e)))?;
-    Ok(OpenVault {
-        vault,
+        block_on(vault.read_snapshots()).map_err(|e| CliError::Store(StoreError::Target(e)))?;
+    Ok(OpenJournal {
+        store: vault,
         index,
         snapshots,
     })

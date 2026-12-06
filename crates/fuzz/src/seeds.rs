@@ -9,7 +9,7 @@ use nilperit_format::pack::CipherSuite;
 use nilperit_format::{
     Change, ChunkingProfile, ContentHash, ContentObject, DeltaEntry, Envelope, HolderId, ItemKey,
     ItemRecord, LockFile, ObjectId, ObjectTable, SnapshotHeader, SnapshotId, SourceId, Statistics,
-    VaultConfig, VaultEssentials, VaultId, join_config_file, plain_check_value,
+    StoreConfig, StoreEssentials, StoreId, join_config_file, plain_check_value,
 };
 
 /// The sealed pack of A.8 (412 bytes).
@@ -47,10 +47,10 @@ fn metadata() -> Vec<u8> {
 }
 
 /// The essential fields of a vault (sealed, with a read public key).
-fn essentials() -> VaultEssentials {
-    VaultEssentials {
+fn essentials() -> StoreEssentials {
+    StoreEssentials {
         format_version: 0,
-        vault_id: VaultId::from_bytes([0x11; 16]),
+        store_id: StoreId::from_bytes([0x11; 16]),
         cipher_suite: CipherSuite::Sealed,
         hash: "blake3".into(),
         read_public_key: Some((0..32).collect()),
@@ -58,8 +58,8 @@ fn essentials() -> VaultEssentials {
 }
 
 /// The essential fields of a journal (`none`, no read public key).
-fn plain_essentials() -> VaultEssentials {
-    VaultEssentials {
+fn plain_essentials() -> StoreEssentials {
+    StoreEssentials {
         cipher_suite: CipherSuite::None,
         read_public_key: None,
         ..essentials()
@@ -145,7 +145,7 @@ fn snapshot_headers() -> Vec<Vec<u8>> {
         journal_entry: id(7),
         journal_sequence: 1,
         statistics: None,
-        vault: essentials(),
+        store: essentials(),
     };
     let second = SnapshotHeader {
         item_map_root: Some(id(8)),
@@ -158,7 +158,7 @@ fn snapshot_headers() -> Vec<Vec<u8>> {
         ..first.clone()
     };
     let journal = SnapshotHeader {
-        vault: plain_essentials(),
+        store: plain_essentials(),
         ..first.clone()
     };
     vec![
@@ -169,7 +169,7 @@ fn snapshot_headers() -> Vec<Vec<u8>> {
 }
 
 fn vault_configs() -> Vec<Vec<u8>> {
-    let config = VaultConfig {
+    let config = StoreConfig {
         essentials: essentials(),
         sequence: 1,
         chunking_profiles: vec![
@@ -192,7 +192,7 @@ fn vault_configs() -> Vec<Vec<u8>> {
     let map = config.encode().unwrap();
     let file = join_config_file(&map, &[0x5a; 32]).unwrap();
     // The config of a journal: no read public key, and a check value at the end.
-    let plain = VaultConfig {
+    let plain = StoreConfig {
         essentials: plain_essentials(),
         ..config
     };
@@ -383,7 +383,7 @@ pub fn seeds(target: &str) -> Vec<Vec<u8>> {
         "item_record" => item_records(),
         "delta_entry" => delta_entries(),
         "snapshot_header" => snapshot_headers(),
-        "vault_config" => vault_configs(),
+        "store_config" => vault_configs(),
         "lock_file" => lock_files(),
         "object_table" => object_tables(),
         "pack_parts" => pack_parts(),

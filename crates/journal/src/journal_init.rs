@@ -4,7 +4,7 @@ use crate::chunking::default_profiles;
 use crate::target::WriteTarget;
 use nilperit_format::pack::{CipherSuite, FORMAT_VERSION, HASH_BLAKE3};
 use nilperit_format::{
-    ObjectError, VaultConfig, VaultEssentials, VaultId, join_config_file, plain_check_value,
+    ObjectError, StoreConfig, StoreEssentials, StoreId, join_config_file, plain_check_value,
 };
 use nilperit_reader::TargetError;
 use nilperit_reader::layout::{CONFIG_A, CONFIG_B, PACKS_DIR, SNAPSHOTS_DIR};
@@ -14,12 +14,12 @@ use std::fmt;
 /// A vault could not be made.
 #[derive(Debug)]
 pub enum InitError {
-    /// The target already has a vault config, packs or snapshot headers. NilPerit
+    /// The target already has a store config, packs or snapshot headers. NilPerit
     /// never writes a new vault over data (ADR 0010).
     NotEmpty,
     /// The target failed.
     Target(TargetError),
-    /// The vault config is not valid.
+    /// The store config is not valid.
     Config(ObjectError),
 }
 
@@ -28,7 +28,7 @@ impl fmt::Display for InitError {
         match self {
             Self::NotEmpty => f.write_str("the target already holds a vault or its data"),
             Self::Target(e) => e.fmt(f),
-            Self::Config(e) => write!(f, "the vault config is not valid: {e}"),
+            Self::Config(e) => write!(f, "the store config is not valid: {e}"),
         }
     }
 }
@@ -41,7 +41,7 @@ impl From<TargetError> for InitError {
     }
 }
 
-/// Checks that a target has no vault config, no pack and no snapshot header, so that
+/// Checks that a target has no store config, no pack and no snapshot header, so that
 /// `create_vault` can make a vault on it. A program can call this before it asks the
 /// person to do something that cannot be undone, such as writing down a recovery phrase.
 pub async fn check_empty<T: WriteTarget>(target: &T) -> Result<(), InitError> {
@@ -69,10 +69,10 @@ pub async fn check_empty<T: WriteTarget>(target: &T) -> Result<(), InitError> {
 pub async fn create_journal<T: WriteTarget, R: CryptoRng>(
     target: &T,
     rng: &mut R,
-) -> Result<VaultId, InitError> {
-    let essentials = |vault_id| VaultEssentials {
+) -> Result<StoreId, InitError> {
+    let essentials = |store_id| StoreEssentials {
         format_version: FORMAT_VERSION,
-        vault_id,
+        store_id,
         cipher_suite: CipherSuite::None,
         hash: HASH_BLAKE3.into(),
         read_public_key: None,
@@ -86,17 +86,17 @@ pub async fn create_journal<T: WriteTarget, R: CryptoRng>(
 /// value, or a MAC).
 pub async fn create_store<T: WriteTarget, R: CryptoRng>(
     target: &T,
-    essentials: impl FnOnce(VaultId) -> VaultEssentials,
+    essentials: impl FnOnce(StoreId) -> StoreEssentials,
     value_at_the_end: impl FnOnce(&[u8]) -> [u8; 32],
     rng: &mut R,
-) -> Result<VaultId, InitError> {
+) -> Result<StoreId, InitError> {
     check_empty(target).await?;
 
     let mut id = [0u8; 16];
     rng.fill_bytes(&mut id);
-    let vault_id = VaultId::from_bytes(id);
-    let config = VaultConfig {
-        essentials: essentials(vault_id),
+    let store_id = StoreId::from_bytes(id);
+    let config = StoreConfig {
+        essentials: essentials(store_id),
         sequence: 1,
         chunking_profiles: default_profiles(),
     };
@@ -104,7 +104,7 @@ pub async fn create_store<T: WriteTarget, R: CryptoRng>(
     let file = join_config_file(&map, &value_at_the_end(&map)).map_err(InitError::Config)?;
     target.put(CONFIG_A, &file).await?;
     target.put(CONFIG_B, &file).await?;
-    Ok(vault_id)
+    Ok(store_id)
 }
 
 #[cfg(test)]
@@ -113,15 +113,15 @@ mod tests {
     use crate::test_util::{Flaky, TestRng, block_on};
     use nilperit_format::PackName;
     use nilperit_reader::layout::pack_path;
-    use nilperit_reader::{MemoryTarget, Target, Vault, VaultError};
+    use nilperit_reader::{MemoryTarget, Store, StoreError, Target};
 
     #[test]
     fn makes_a_journal_that_the_reader_opens_with_no_key() {
         let target = MemoryTarget::new();
         let id = block_on(create_journal(&target, &mut TestRng::new(1))).unwrap();
-        let vault = block_on(Vault::open_journal(&target)).unwrap();
+        let vault = block_on(Store::open_journal(&target)).unwrap();
         let config = vault.config();
-        assert_eq!(config.essentials.vault_id, id);
+        assert_eq!(config.essentials.store_id, id);
         assert_eq!(config.sequence, 1);
         assert_eq!(config.essentials.format_version, FORMAT_VERSION);
         assert_eq!(config.essentials.cipher_suite, CipherSuite::None);
@@ -178,7 +178,7 @@ mod tests {
         let result = block_on(create_journal(&flaky, &mut TestRng::new(1)));
         assert!(matches!(result, Err(InitError::Target(_))));
         assert!(block_on(target.len(CONFIG_B)).is_err());
-        assert!(block_on(Vault::open_journal(&target)).is_ok());
+        assert!(block_on(Store::open_journal(&target)).is_ok());
     }
 
     #[test]
@@ -199,8 +199,8 @@ mod tests {
             target.insert(path, file);
         }
         assert!(matches!(
-            block_on(Vault::open_journal(&target)),
-            Err(VaultError::NoValidConfig)
+            block_on(Store::open_journal(&target)),
+            Err(StoreError::NoValidConfig)
         ));
     }
 }

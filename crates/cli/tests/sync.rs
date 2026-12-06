@@ -7,7 +7,7 @@ use common::{Made, TempDir, block_on, env, init, journal_id, nilperit, write};
 use nilperit_cli::Environment;
 use nilperit_format::{LockFile, SourceId};
 use nilperit_journal::source_id;
-use nilperit_reader::Vault;
+use nilperit_reader::Store;
 use nilperit_reader::layout::LOCK_PATH;
 use nilperit_target_fs::FsTarget;
 use std::collections::BTreeMap;
@@ -17,7 +17,7 @@ use std::path::Path;
 /// What a restore finds in the journal for a source: native ID and bytes of each item.
 fn restored(made: &Made, name: &str) -> BTreeMap<Vec<u8>, Vec<u8>> {
     let target = FsTarget::new(&made.journal);
-    let vault = block_on(Vault::open_journal(target)).unwrap();
+    let vault = block_on(Store::open_journal(target)).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let snapshots = block_on(vault.read_snapshots()).unwrap();
     let source: SourceId = source_id(name).unwrap();
