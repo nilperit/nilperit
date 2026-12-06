@@ -1,7 +1,9 @@
 # 0019. The fields of the item record, delta entry and snapshot header
 
-- Status: Accepted
+- Status: Accepted (amended by 0021)
 - Date: 2026-11-22
+
+> **Amended by ADR 0021.** Item keys and source IDs are plain hashes (0021). "Vault config" is the *store config*.
 
 ## Context
 

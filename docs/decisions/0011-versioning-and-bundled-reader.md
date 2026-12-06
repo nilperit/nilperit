@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-21
 
+> **Terminology by ADR 0020, 0021.** "Every vault carries a reader" now means every store that a person may need to read without NilPerit: a journal, a vault and a medium. Until format version 1 the format changes without migration (the pivot of 0020 and 0021 is such a change).
+
 ## Context
 
 A vault holds history that exists nowhere else, so "start over with a fresh backup" is never acceptable after a format change. Old software may meet a newer vault (for example a USB stick that sat in a drawer). Recovery must not depend on network access or on NilPerit still being downloadable.

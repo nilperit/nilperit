@@ -1,7 +1,9 @@
 # 0010. Two kinds of retention; condemn now, sweep later
 
-- Status: Accepted
+- Status: Accepted (amended by 0020, 0021)
 - Date: 2026-11-21
+
+> **Amended by ADR 0020, 0021.** The idea stands: condemn now, sweep later, and nothing else removes data. The "node" that sweeps is now a tool. A journal reads everything and can sweep. A vault reads only its W objects, and journal entries in a vault may be sealed to the read key, so what a vault may sweep, and who tells it, is open (`docs/pre-v1.md`).
 
 ## Context
 
