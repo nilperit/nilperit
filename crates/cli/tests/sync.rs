@@ -1,11 +1,10 @@
-//! `nilperit sync`, run in the process and as a program. A folder goes into a vault
-//! that `nilperit init` made, and the reader reads it back with the recovery phrase.
+//! `nilperit sync`, run in the process and as a program. A folder goes into a journal that
+//! `nilperit init` made, and the reader reads it back with no key.
 
 mod common;
 
-use common::{Made, TempDir, block_on, env, init, nilperit, phrase, vault_id, write};
+use common::{Made, TempDir, block_on, env, init, journal_id, nilperit, write};
 use nilperit_cli::Environment;
-use nilperit_crypto::RootSeed;
 use nilperit_format::{LockFile, SourceId};
 use nilperit_reader::Vault;
 use nilperit_reader::layout::LOCK_PATH;
@@ -15,14 +14,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// What a restore finds in the vault for a source: native ID and bytes of each item.
+/// What a restore finds in the journal for a source: native ID and bytes of each item.
 fn restored(made: &Made, name: &str) -> BTreeMap<Vec<u8>, Vec<u8>> {
-    let target = FsTarget::new(&made.vault);
-    let vault = block_on(Vault::open(
-        target,
-        nilperit_crypto::Keys::from_seed(&made.seed),
-    ))
-    .unwrap();
+    let target = FsTarget::new(&made.journal);
+    let vault = block_on(Vault::open_journal(target)).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let snapshots = block_on(vault.read_snapshots()).unwrap();
     let source: SourceId = source_id(name).unwrap();
@@ -46,8 +41,8 @@ fn sync(made: &Made, folder: &Path, env: &Environment, extra: &[&str]) -> common
     let mut args = vec![
         "sync",
         folder.to_str().unwrap(),
-        "--vault",
-        made.vault.to_str().unwrap(),
+        "--journal",
+        made.journal.to_str().unwrap(),
     ];
     args.extend_from_slice(extra);
     nilperit(&args, env)
@@ -65,7 +60,7 @@ fn big(seed: u8) -> Vec<u8> {
 }
 
 #[test]
-fn sync_backs_up_a_folder_and_the_phrase_reads_it_back() {
+fn sync_backs_up_a_folder_and_the_reader_reads_it_back() {
     let dir = TempDir::new("sync");
     let made = init(&dir, "vault");
     let folder = dir.0.join("photos");
@@ -109,7 +104,7 @@ fn a_second_run_says_that_nothing_changed_and_then_shows_what_did() {
     assert!(again.succeeded());
     assert_eq!(
         again.out,
-        "Nothing changed: 3 items are in the vault already.\n"
+        "Nothing changed: 3 items are in the journal already.\n"
     );
 
     write(&folder, "changes", b"after, longer");
@@ -200,7 +195,7 @@ fn a_name_keeps_the_history_of_a_folder_that_is_moved() {
     let same = sync(&made, &moved, &env(&dir), &["--name", "my-photos"]);
     assert_eq!(
         same.out,
-        "Nothing changed: 2 items are in the vault already.\n"
+        "Nothing changed: 2 items are in the journal already.\n"
     );
     assert_eq!(restored(&made, "my-photos").len(), 2);
 
@@ -219,12 +214,9 @@ fn a_vault_inside_the_folder_does_not_back_itself_up() {
     let vault = folder.join("my-vault");
     let outcome = nilperit(&["init", vault.to_str().unwrap()], &env(&dir));
     assert!(outcome.succeeded());
-    let words = phrase(&outcome.out);
     let made = Made {
-        vault,
-        seed: RootSeed::from_phrase(&words).unwrap(),
-        phrase: words,
-        id: vault_id(&outcome.out),
+        journal: vault,
+        id: journal_id(&outcome.out),
     };
     assert!(
         sync(&made, &folder, &env(&dir), &[])
@@ -234,63 +226,44 @@ fn a_vault_inside_the_folder_does_not_back_itself_up() {
     let again = sync(&made, &folder, &env(&dir), &[]);
     assert_eq!(
         again.out,
-        "Nothing changed: 1 item is in the vault already.\n"
+        "Nothing changed: 1 item is in the journal already.\n"
     );
 }
 
 #[test]
-fn the_credential_must_be_there_and_must_be_for_this_vault() {
-    let dir = TempDir::new("credential");
-    let a = init(&dir, "vault-a");
-    let b = init(&dir, "vault-b");
+fn sync_needs_no_credential_and_refuses_a_sealed_vault() {
+    let dir = TempDir::new("nokey");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "f", b"f");
+    // Nothing but the journal: no configuration folder, no environment, no input.
+    assert!(sync(&made, &folder, &Environment::default(), &[]).succeeded());
+    assert_eq!(restored(&made, &folder.to_string_lossy()).len(), 1);
 
-    // No credential on this machine: the message says what to do.
-    let nowhere = Environment {
-        config_dir: Some(dir.0.join("another-config")),
-        credential: None,
-        ..Environment::default()
+    // A sealed vault is not a journal: the config cannot be checked without keys, and
+    // nothing is written.
+    let vault = dir.0.join("vault");
+    let seed = nilperit_crypto::RootSeed::from_bytes([7; 32]);
+    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+    block_on(nilperit_writer::create_vault(
+        &FsTarget::new(&vault),
+        &seed,
+        &mut rng,
+    ))
+    .unwrap();
+    let sealed = Made {
+        journal: vault.clone(),
+        id: String::new(),
     };
-    let missing = sync(&a, &folder, &nowhere, &[]);
-    assert!(missing.failed());
-    assert!(missing.err.contains("nilperit init"), "{}", missing.err);
-    assert!(missing.err.contains("--credential"), "{}", missing.err);
-
-    // The credential of another vault is refused, and nothing is written.
-    let b_file = dir.0.join(format!("config/nilperit/{}.credential", b.id));
-    let wrong = sync(
-        &a,
-        &folder,
-        &env(&dir),
-        &["--credential", b_file.to_str().unwrap()],
+    let outcome = sync(&sealed, &folder, &env(&dir), &[]);
+    assert!(outcome.failed(), "{}", outcome.out);
+    assert!(outcome.err.contains("sealed vault"), "{}", outcome.err);
+    assert!(
+        !vault
+            .join("packs")
+            .read_dir()
+            .is_ok_and(|mut d| d.next().is_some())
     );
-    assert!(wrong.failed());
-    assert!(wrong.err.contains("another vault"), "{}", wrong.err);
-    assert!(restored(&a, &folder.to_string_lossy()).is_empty());
-
-    // The credential file can be named with the environment, too.
-    let from_env = Environment {
-        config_dir: None,
-        credential: Some(dir.0.join(format!("config/nilperit/{}.credential", a.id))),
-        ..Environment::default()
-    };
-    assert!(sync(&a, &folder, &from_env, &[]).succeeded());
-
-    // A credential that other users can read is refused.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let file = dir.0.join(format!("config/nilperit/{}.credential", a.id));
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        let open = sync(&a, &folder, &env(&dir), &[]);
-        assert!(open.failed());
-        assert!(open.err.contains("chmod 600"), "{}", open.err);
-        // The message has the path, and no key.
-        let text = fs::read_to_string(&file).unwrap();
-        let writer_line = text.lines().nth(3).unwrap();
-        assert!(!open.err.contains(&writer_line[7..]), "{}", open.err);
-    }
 }
 
 #[test]
@@ -305,8 +278,8 @@ fn a_run_that_holds_the_lock_stops_another_run_and_a_stale_lock_is_taken_over() 
             holder_id: nilperit_format::HolderId::from_bytes([0xaa; 16]),
             heartbeat,
         };
-        fs::create_dir_all(made.vault.join("locks")).unwrap();
-        fs::write(made.vault.join(LOCK_PATH), file.encode()).unwrap();
+        fs::create_dir_all(made.journal.join("locks")).unwrap();
+        fs::write(made.journal.join(LOCK_PATH), file.encode()).unwrap();
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -325,13 +298,13 @@ fn a_run_that_holds_the_lock_stops_another_run_and_a_stale_lock_is_taken_over() 
     assert!(busy.err.contains("600 s"), "{}", busy.err);
     assert!(restored(&made, &folder.to_string_lossy()).is_empty());
     // The lock of the other run was not touched.
-    assert!(made.vault.join(LOCK_PATH).is_file());
+    assert!(made.journal.join(LOCK_PATH).is_file());
 
     // A run that died long ago: the lock is taken over, and it is freed afterwards.
     lock(now - 3_600_000);
     let taken = sync(&made, &folder, &env(&dir), &[]);
     assert!(taken.succeeded(), "{}", taken.err);
-    assert!(!made.vault.join(LOCK_PATH).exists());
+    assert!(!made.journal.join(LOCK_PATH).exists());
 }
 
 #[test]
@@ -342,11 +315,11 @@ fn the_lock_is_freed_also_when_the_run_fails() {
     assert!(outcome.failed());
     assert!(outcome.err.contains("cannot be used"), "{}", outcome.err);
     assert!(!outcome.err.contains("no-such-folder"), "{}", outcome.err);
-    assert!(!made.vault.join(LOCK_PATH).exists());
+    assert!(!made.journal.join(LOCK_PATH).exists());
 }
 
 #[test]
-fn a_folder_without_a_vault_is_an_error() {
+fn a_folder_without_a_journal_is_an_error() {
     let dir = TempDir::new("novault");
     let folder = dir.0.join("data");
     write(&folder, "f", b"f");
@@ -356,13 +329,17 @@ fn a_folder_without_a_vault_is_an_error() {
         &[
             "sync",
             folder.to_str().unwrap(),
-            "--vault",
+            "--journal",
             nothing.to_str().unwrap(),
         ],
         &env(&dir),
     );
     assert!(outcome.failed());
-    assert!(outcome.err.contains("no vault"), "{}", outcome.err);
+    assert!(
+        outcome.err.contains("no valid journal config"),
+        "{}",
+        outcome.err
+    );
 }
 
 #[test]
@@ -381,7 +358,7 @@ fn an_empty_name_and_missing_arguments_are_errors() {
 
     let no_vault = nilperit(&["sync", folder.to_str().unwrap()], &env(&dir));
     assert!(no_vault.exited_with(2));
-    assert!(no_vault.err.contains("--vault"), "{}", no_vault.err);
+    assert!(no_vault.err.contains("--journal"), "{}", no_vault.err);
     let no_folder = nilperit(&["sync"], &env(&dir));
     assert!(no_folder.exited_with(2));
 }
@@ -406,7 +383,7 @@ fn the_program_syncs_as_a_process_and_exits_with_3_for_warnings() {
     let run = program()
         .arg("sync")
         .arg(&folder)
-        .arg("--vault")
+        .arg("--journal")
         .arg(&vault)
         .output()
         .unwrap();
@@ -424,7 +401,7 @@ fn the_program_syncs_as_a_process_and_exits_with_3_for_warnings() {
         let warned = program()
             .arg("sync")
             .arg(&folder)
-            .arg("--vault")
+            .arg("--journal")
             .arg(&vault)
             .output()
             .unwrap();

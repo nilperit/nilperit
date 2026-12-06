@@ -2,7 +2,6 @@
 #![allow(dead_code)]
 
 use nilperit_cli::{Environment, run};
-use nilperit_crypto::RootSeed;
 use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
@@ -79,20 +78,14 @@ impl Outcome {
     }
 }
 
-/// Runs the program in the process, with real randomness and no input.
+/// Runs the program in the process, with real randomness.
 pub fn nilperit(args: &[&str], env: &Environment) -> Outcome {
-    nilperit_with_input(args, env, "")
-}
-
-/// Runs the program in the process, with real randomness and this text as its input.
-pub fn nilperit_with_input(args: &[&str], env: &Environment, input: &str) -> Outcome {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
     let code = run(
         std::iter::once("nilperit").chain(args.iter().copied()),
         env,
-        &mut std::io::Cursor::new(input.as_bytes()),
         &mut out,
         &mut err,
         &mut rng,
@@ -104,56 +97,33 @@ pub fn nilperit_with_input(args: &[&str], env: &Environment, input: &str) -> Out
     }
 }
 
-/// An environment with a configuration folder in the test folder.
-pub fn env(dir: &TempDir) -> Environment {
-    Environment {
-        config_dir: Some(dir.0.join("config")),
-        credential: None,
-        ..Environment::default()
-    }
+/// The surroundings of a test run.
+pub fn env(_dir: &TempDir) -> Environment {
+    Environment::default()
 }
 
-/// The 24 words that `init` showed, in order.
-pub fn phrase(out: &str) -> String {
-    let words: Vec<&str> = out
-        .lines()
-        .filter(|line| line.trim_start().starts_with(|c: char| c.is_ascii_digit()))
-        .flat_map(|line| {
-            line.split_whitespace()
-                .filter(|w| !w.chars().all(|c| c.is_ascii_digit()))
-        })
-        .collect();
-    assert_eq!(words.len(), 24, "{out}");
-    words.join(" ")
-}
-
-/// The vault ID that `init` showed.
-pub fn vault_id(out: &str) -> String {
+/// The journal ID that `init` showed.
+pub fn journal_id(out: &str) -> String {
     out.lines()
-        .find_map(|l| l.strip_prefix("Vault ID: "))
+        .find_map(|l| l.strip_prefix("Journal ID: "))
         .unwrap()
         .to_string()
 }
 
-/// A vault that `init` made, with what the person was given.
+/// A journal that `init` made.
 pub struct Made {
-    pub vault: PathBuf,
-    pub seed: RootSeed,
-    pub phrase: String,
+    pub journal: PathBuf,
     pub id: String,
 }
 
-/// Makes a vault with `init` in the folder `name` of the test folder.
+/// Makes a journal with `init` in the folder `name` of the test folder.
 pub fn init(dir: &TempDir, name: &str) -> Made {
-    let vault = dir.0.join(name);
-    let outcome = nilperit(&["init", vault.to_str().unwrap()], &env(dir));
+    let journal = dir.0.join(name);
+    let outcome = nilperit(&["init", journal.to_str().unwrap()], &env(dir));
     assert!(outcome.succeeded(), "{}", outcome.err);
-    let phrase = phrase(&outcome.out);
     Made {
-        vault,
-        seed: RootSeed::from_phrase(&phrase).unwrap(),
-        phrase,
-        id: vault_id(&outcome.out),
+        journal,
+        id: journal_id(&outcome.out),
     }
 }
 

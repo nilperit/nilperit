@@ -1,8 +1,7 @@
-//! `nilperit ls`: list the sources of a vault, or the items of one source.
+//! `nilperit ls`: list the sources of a journal, or the items of one source.
 //!
-//! This reads item records, which only the read key opens, so it needs the recovery
-//! phrase. Names are shown: this is direct output to the person, and a list of what is in
-//! the vault is useless without them (AGENTS.md).
+//! A journal has no key, so this needs none. Names are shown: this is direct output to the
+//! person, and a list of what is in the journal is useless without them (AGENTS.md).
 
 use super::common::{OpenVault, open_vault, parse_source_id};
 use crate::cli::LsArgs;
@@ -10,30 +9,27 @@ use crate::display::{size, time};
 use crate::environment::Environment;
 use crate::error::CliError;
 use crate::exec::block_on;
-use crate::phrase::read_seed;
 use crate::progress::{Reporter, Status, with_reporter};
 use nilperit_format::SourceId;
 use nilperit_reader::{Snapshots, Vault};
 use nilperit_target_fs::FsTarget;
 use nilperit_writer::source_id;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::process::ExitCode;
 
-/// The exit code of a run that could list, and found that part of the vault is damaged or
+/// The exit code of a run that could list, and found that part of the journal is damaged or
 /// cannot be read. The same code as `sync` has for a run with warnings.
 const EXIT_WITH_WARNINGS: u8 = 3;
 
 pub fn run(
     args: &LsArgs,
     env: &Environment,
-    stdin: &mut dyn BufRead,
     out: &mut dyn Write,
     err: &mut (dyn Write + Send),
 ) -> Result<ExitCode, CliError> {
-    // Check the arguments before the person types the phrase.
+    // Check the arguments first.
     let by_id = args.source_id.as_deref().map(parse_source_id).transpose()?;
 
-    let seed = read_seed(args.phrase.phrase_file.as_deref(), env, stdin)?;
     // The list is made while the reporter shows the progress, and written when it is gone, so
     // that no line of progress is between the rows.
     let (listing, warnings) = with_reporter(err, env.progress, |reporter| {
@@ -41,7 +37,7 @@ pub fn run(
             vault,
             index,
             snapshots,
-        } = open_vault(&args.vault, seed, reporter)?;
+        } = open_vault(&args.journal, reporter)?;
         let mut warnings = Warnings {
             packs: index.skipped().len(),
             snapshots: snapshots.skipped().len(),
@@ -100,7 +96,7 @@ impl Warnings {
         if self.packs > 0 {
             writeln!(
                 err,
-                "warning: {} {} of the vault could not be opened (damaged or not complete)",
+                "warning: {} {} of the journal could not be opened (damaged or not complete)",
                 self.packs,
                 if self.packs == 1 { "pack" } else { "packs" }
             )?;
@@ -108,7 +104,7 @@ impl Warnings {
         if self.snapshots > 0 {
             writeln!(
                 err,
-                "warning: {} {} not used (damaged, or not of this vault)",
+                "warning: {} {} not used (damaged, or not of this journal)",
                 self.snapshots,
                 if self.snapshots == 1 {
                     "snapshot header was"
@@ -134,7 +130,7 @@ impl Warnings {
 }
 
 /// The overview: each source with its ID, its number of items and the time of its last
-/// snapshot. The vault does not keep the names of the sources yet, only their IDs.
+/// snapshot. The journal does not keep the names of the sources yet, only their IDs.
 fn sources(
     out: &mut dyn Write,
     vault: &Vault<FsTarget>,
@@ -145,10 +141,14 @@ fn sources(
 ) -> Result<(), CliError> {
     let ids = snapshots.sources();
     if ids.is_empty() {
-        writeln!(out, "The vault has no sources yet.")?;
+        writeln!(out, "The journal has no sources yet.")?;
         return Ok(());
     }
-    writeln!(out, "Sources in the vault ({}). Times are UTC.", ids.len())?;
+    writeln!(
+        out,
+        "Sources in the journal ({}). Times are UTC.",
+        ids.len()
+    )?;
     for (done, id) in ids.iter().enumerate() {
         reporter.report(Status::items(
             "Reading the sources",

@@ -1,16 +1,15 @@
-//! `nilperit restore`. A vault is made with `init`, filled with `sync` (or, for a hostile
-//! vault, with the writer directly), and restored with the recovery phrase.
+//! `nilperit restore`. A journal is made with `init`, filled with `sync` (or, for a hostile
+//! journal, with the writer directly), and restored with no key.
 
 mod common;
 
-use common::{Made, TempDir, block_on, env, init, nilperit, nilperit_with_input, write};
+use common::{Made, TempDir, block_on, env, init, nilperit, write};
 use nilperit_format::SourceId;
 use nilperit_reader::Vault;
 use nilperit_reader::layout::pack_path;
 use nilperit_target_fs::FsTarget;
 use nilperit_writer::{
-    Changes, Connector, ConnectorError, Credential, SourceItem, SyncOptions, WriterLock, source_id,
-    sync,
+    Changes, Connector, ConnectorError, SourceItem, SyncOptions, WriterLock, source_id, sync,
 };
 use std::fs;
 use std::io::Cursor;
@@ -21,8 +20,8 @@ fn backup(made: &Made, folder: &Path, dir: &TempDir, extra: &[&str]) {
     let mut args = vec![
         "sync",
         folder.to_str().unwrap(),
-        "--vault",
-        made.vault.to_str().unwrap(),
+        "--journal",
+        made.journal.to_str().unwrap(),
     ];
     args.extend_from_slice(extra);
     let outcome = nilperit(&args, &env(dir));
@@ -30,24 +29,14 @@ fn backup(made: &Made, folder: &Path, dir: &TempDir, extra: &[&str]) {
 }
 
 fn restore(made: &Made, destination: &Path, dir: &TempDir, extra: &[&str]) -> common::Outcome {
-    restore_with_input(made, destination, dir, extra, &made.phrase)
-}
-
-fn restore_with_input(
-    made: &Made,
-    destination: &Path,
-    dir: &TempDir,
-    extra: &[&str],
-    input: &str,
-) -> common::Outcome {
     let mut args = vec![
         "restore",
         destination.to_str().unwrap(),
-        "--vault",
-        made.vault.to_str().unwrap(),
+        "--journal",
+        made.journal.to_str().unwrap(),
     ];
     args.extend_from_slice(extra);
-    nilperit_with_input(&args, &env(dir), input)
+    nilperit(&args, &env(dir))
 }
 
 fn big(seed: u8) -> Vec<u8> {
@@ -123,9 +112,8 @@ impl Connector for Items {
 
 /// Puts items with these native IDs in a vault, as a source with this name.
 fn sync_items(made: &Made, name: &str, items: Vec<(&[u8], &[u8])>) -> SourceId {
-    let credential = Credential::from_seed(&made.seed);
     let source = source_id(name).unwrap();
-    let target = FsTarget::new(&made.vault);
+    let target = FsTarget::new(&made.journal);
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
     let lock = block_on(WriterLock::acquire(
         &target,
@@ -142,7 +130,7 @@ fn sync_items(made: &Made, name: &str, items: Vec<(&[u8], &[u8])>) -> SourceId {
     );
     block_on(sync(
         &lock,
-        &credential,
+        None,
         source,
         &mut connector,
         &SyncOptions::default(),
@@ -173,7 +161,7 @@ fn modified_ms(path: &Path) -> u128 {
 #[test]
 fn restore_gives_back_every_file_with_its_time_and_mode() {
     let dir = TempDir::new("restore");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "a.txt", b"alpha");
     write(&folder, "docs/big.bin", &big(1));
@@ -229,7 +217,7 @@ fn restore_gives_back_every_file_with_its_time_and_mode() {
 fn a_special_bit_in_the_vault_is_not_applied() {
     use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new("setuid");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "tool", b"#!/bin/sh");
     fs::set_permissions(folder.join("tool"), fs::Permissions::from_mode(0o6755)).unwrap();
@@ -255,7 +243,7 @@ fn a_special_bit_in_the_vault_is_not_applied() {
 #[test]
 fn a_file_that_exists_is_never_overwritten() {
     let dir = TempDir::new("exists");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "mine.txt", b"in the vault");
     write(&folder, "new.txt", b"new");
@@ -303,7 +291,7 @@ fn a_file_that_exists_is_never_overwritten() {
 #[test]
 fn a_link_in_the_destination_is_never_followed() {
     let dir = TempDir::new("links");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "docs/a.txt", b"a");
     write(&folder, "ok.txt", b"ok");
@@ -356,7 +344,7 @@ fn a_link_in_the_destination_is_never_followed() {
 #[test]
 fn a_hostile_vault_cannot_write_outside_the_folder() {
     let dir = TempDir::new("hostile");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     sync_items(
         &made,
         "evil",
@@ -423,7 +411,7 @@ fn a_hostile_vault_cannot_write_outside_the_folder() {
 #[test]
 fn only_the_items_of_a_path_are_restored() {
     let dir = TempDir::new("path");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "docs/a.txt", b"a");
     write(&folder, "docs/deep/b.txt", b"b");
@@ -464,11 +452,11 @@ fn only_the_items_of_a_path_are_restored() {
 #[test]
 fn the_source_is_chosen_by_name_by_id_or_because_it_is_the_only_one() {
     let dir = TempDir::new("choice");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let none = restore(&made, &dir.0.join("out0"), &dir, &[]);
     assert!(none.failed());
     assert!(
-        none.err.contains("the vault has no sources"),
+        none.err.contains("the journal has no sources"),
         "{}",
         none.err
     );
@@ -484,7 +472,7 @@ fn the_source_is_chosen_by_name_by_id_or_because_it_is_the_only_one() {
     let unclear = restore(&made, &dir.0.join("out2"), &dir, &[]);
     assert!(unclear.failed());
     assert!(
-        unclear.err.contains("the vault has 2 sources"),
+        unclear.err.contains("the journal has 2 sources"),
         "{}",
         unclear.err
     );
@@ -507,7 +495,7 @@ fn the_source_is_chosen_by_name_by_id_or_because_it_is_the_only_one() {
 #[test]
 fn the_destination_must_be_usable_and_not_in_the_vault() {
     let dir = TempDir::new("destination");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     sync_items(&made, "s", vec![(b"a.txt", b"a")]);
 
     // A file is not a folder.
@@ -519,54 +507,53 @@ fn the_destination_must_be_usable_and_not_in_the_vault() {
     assert!(!outcome.err.contains("a-file"), "{}", outcome.err);
 
     // The vault is not a place to restore into.
-    let inside = made.vault.join("restored");
+    let inside = made.journal.join("restored");
     let outcome = restore(&made, &inside, &dir, &[]);
     assert!(outcome.failed());
-    assert!(outcome.err.contains("inside the vault"), "{}", outcome.err);
     assert!(
-        fs::read_dir(&made.vault)
+        outcome.err.contains("inside the journal"),
+        "{}",
+        outcome.err
+    );
+    assert!(
+        fs::read_dir(&made.journal)
             .unwrap()
             .all(|e| e.unwrap().file_name() != "a.txt")
     );
 }
 
 #[test]
-fn a_wrong_phrase_restores_nothing_and_makes_no_folder() {
-    let dir = TempDir::new("wrongphrase");
-    let made = init(&dir, "vault");
-    sync_items(&made, "s", vec![(b"a.txt", b"a")]);
-    let other = init(&dir, "other");
+fn a_folder_that_is_not_a_journal_restores_nothing_and_makes_no_folder() {
+    let dir = TempDir::new("notjournal");
+    let nothing = dir.0.join("nothing");
+    fs::create_dir_all(&nothing).unwrap();
+    let made = Made {
+        journal: nothing,
+        id: String::new(),
+    };
     let destination = dir.0.join("out");
-    let outcome = restore_with_input(&made, &destination, &dir, &[], &other.phrase);
+    let outcome = restore(&made, &destination, &dir, &[]);
     assert!(outcome.failed());
     assert!(
-        outcome.err.contains("not the phrase of this vault"),
+        outcome.err.contains("no valid journal config"),
         "{}",
         outcome.err
     );
-    assert!(!destination.exists());
-    // No phrase at all.
-    let none = restore_with_input(&made, &destination, &dir, &[], "");
-    assert!(none.failed());
     assert!(!destination.exists());
 }
 
 #[test]
 fn a_damaged_chunk_fails_that_file_and_leaves_no_partial_file() {
     let dir = TempDir::new("damage");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "good.txt", b"good");
     write(&folder, "victim.bin", &big(5));
     backup(&made, &folder, &dir, &[]);
 
     // Flip a byte inside a chunk of the big file: its first chunk is the largest chunk.
-    let target = FsTarget::new(&made.vault);
-    let vault = block_on(Vault::open(
-        &target,
-        nilperit_crypto::Keys::from_seed(&made.seed),
-    ))
-    .unwrap();
+    let target = FsTarget::new(&made.journal);
+    let vault = block_on(Vault::open_journal(&target)).unwrap();
     let index = block_on(vault.scan_packs()).unwrap();
     let (pack, entry) = index
         .packs()
@@ -575,7 +562,7 @@ fn a_damaged_chunk_fails_that_file_and_leaves_no_partial_file() {
         .max_by_key(|(_, e)| e.packed_size)
         .map(|(pack, e)| (*pack.name(), e))
         .unwrap();
-    let path: PathBuf = made.vault.join(pack_path(&pack));
+    let path: PathBuf = made.journal.join(pack_path(&pack));
     let mut bytes = fs::read(&path).unwrap();
     bytes[entry.offset as usize + 100] ^= 1;
     fs::write(&path, bytes).unwrap();
@@ -587,7 +574,7 @@ fn a_damaged_chunk_fails_that_file_and_leaves_no_partial_file() {
     assert!(
         outcome
             .out
-            .contains("victim.bin: the content cannot be read from the vault, or it is damaged"),
+            .contains("victim.bin: the content cannot be read from the journal, or it is damaged"),
         "{}",
         outcome.out
     );
@@ -600,33 +587,20 @@ fn a_damaged_chunk_fails_that_file_and_leaves_no_partial_file() {
 }
 
 #[test]
-fn the_program_restores_as_a_process_with_the_phrase_on_its_input() {
-    use std::io::Write;
-    use std::process::Stdio;
+fn the_program_restores_as_a_process() {
     let dir = TempDir::new("process");
-    let made = init(&dir, "vault");
+    let made = init(&dir, "journal");
     let folder = dir.0.join("data");
     write(&folder, "docs/a.txt", b"alpha");
     backup(&made, &folder, &dir, &[]);
     let destination = dir.0.join("out");
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_nilperit"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nilperit"))
         .arg("restore")
         .arg(&destination)
-        .arg("--vault")
-        .arg(&made.vault)
-        .env("XDG_CONFIG_HOME", dir.0.join("config"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .arg("--journal")
+        .arg(&made.journal)
+        .output()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(format!("{}\n", made.phrase).as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
     assert_eq!(
         output.status.code(),
         Some(0),

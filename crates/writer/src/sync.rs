@@ -207,7 +207,7 @@ struct Prepared {
 /// adds packs, snapshot headers and the heartbeat of the lock.
 pub async fn sync<T: WriteTarget, C: Connector, R: CryptoRng>(
     lock: &WriterLock<'_, T>,
-    credential: &Credential,
+    credential: Option<&Credential>,
     source: SourceId,
     connector: &mut C,
     options: &SyncOptions,
@@ -237,7 +237,7 @@ pub async fn sync<T: WriteTarget, C: Connector, R: CryptoRng>(
 #[allow(clippy::too_many_arguments)]
 pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
     lock: &WriterLock<'_, T>,
-    credential: &Credential,
+    credential: Option<&Credential>,
     source: SourceId,
     connector: &mut C,
     options: &SyncOptions,
@@ -247,7 +247,11 @@ pub async fn sync_with_progress<T: WriteTarget, C: Connector, R: CryptoRng>(
 ) -> Result<SyncReport, SyncError> {
     // What the vault holds now.
     progress(Progress::OpeningVault);
-    let vault = Vault::open(lock.target(), credential.reader_keys()).await?;
+    let vault = match credential {
+        Some(credential) => Vault::open(lock.target(), credential.reader_keys()).await?,
+        None => Vault::open_journal(lock.target()).await?,
+    };
+
     let index = vault.scan_packs().await?;
     let snapshots = vault.read_snapshots().await?;
     let chunking_profile = vault
@@ -443,7 +447,7 @@ struct Session<'a, T: WriteTarget, R> {
     /// The bytes of the item that the run reads now, as the progress has counted them.
     item_bytes: u64,
     lock: &'a WriterLock<'a, T>,
-    credential: &'a Credential,
+    credential: Option<&'a Credential>,
     vault: &'a Vault<&'a T>,
     index: &'a PackIndex,
     source: SourceId,
@@ -731,7 +735,7 @@ mod tests {
         let lock = block_on(WriterLock::acquire(target, NOW, STALE, &mut rng)).unwrap();
         let report = block_on(sync(
             &lock,
-            credential,
+            Some(credential),
             source,
             connector,
             options,
@@ -821,6 +825,52 @@ mod tests {
                 ("empty".to_string(), Vec::new()),
             ]
         );
+    }
+
+    /// Runs the engine with no credential at all.
+    fn run_without_credential(
+        target: &MemoryTarget,
+        source: SourceId,
+        connector: &mut impl Connector,
+    ) -> Result<SyncReport, SyncError> {
+        let mut rng = TestRng::new(5);
+        let lock = block_on(WriterLock::acquire(target, NOW, STALE, &mut rng)).unwrap();
+        let report = block_on(sync(
+            &lock,
+            None,
+            source,
+            connector,
+            &SyncOptions::default(),
+            || NOW,
+            &mut rng,
+        ));
+        let _ = block_on(lock.release());
+        report
+    }
+
+    #[test]
+    fn a_journal_needs_no_credential_and_a_sealed_vault_is_refused_without_one() {
+        use crate::vault_init::create_journal;
+        let source = source_id("test").unwrap();
+        // A journal: no key anywhere, and the reader reads it back.
+        let journal = MemoryTarget::new();
+        block_on(create_journal(&journal, &mut TestRng::new(1))).unwrap();
+        let mut connector = ListConnector::new(&[("a.txt", b"plain")]);
+        let report = run_without_credential(&journal, source, &mut connector).unwrap();
+        assert_eq!(report.items_new, 1);
+        let state = read_state(&journal, &seed(), &source).unwrap();
+        assert_eq!(state.files, [("a.txt".to_string(), b"plain".to_vec())]);
+        // A sealed vault: with no key the reader finds no config that it can check (a MAC), so
+        // the run is refused, and nothing is written.
+        let (vault, _, source) = setup();
+        let before = store_listing(&vault);
+        let result =
+            run_without_credential(&vault, source, &mut ListConnector::new(&[("a", b"x")]));
+        assert!(matches!(
+            result,
+            Err(SyncError::Vault(nilperit_reader::VaultError::NoValidConfig))
+        ));
+        assert_eq!(store_listing(&vault), before);
     }
 
     #[test]
@@ -1158,7 +1208,7 @@ mod tests {
         let mut told = Vec::new();
         let report = block_on(sync_with_progress(
             &lock,
-            credential,
+            Some(credential),
             source,
             connector,
             options,
@@ -1593,7 +1643,7 @@ mod tests {
             let lock = block_on(WriterLock::acquire(&target, later, STALE, &mut rng)).unwrap();
             let report = block_on(sync(
                 &lock,
-                &credential,
+                Some(&credential),
                 source,
                 &mut connector,
                 &options,

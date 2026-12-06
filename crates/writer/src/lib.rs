@@ -26,4 +26,4 @@ pub use sync::{
     FailedItem, SyncError, SyncOptions, SyncReport, source_id, sync, sync_with_progress,
 };
 pub use target::WriteTarget;
-pub use vault_init::{InitError, check_empty, create_vault};
+pub use vault_init::{InitError, check_empty, create_journal, create_vault};

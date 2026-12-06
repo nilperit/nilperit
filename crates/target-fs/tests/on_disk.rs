@@ -166,7 +166,7 @@ fn a_source_goes_into_a_vault_on_disk_and_comes_back() {
         let lock = block_on(WriterLock::acquire(&target, NOW, STALE, rng)).unwrap();
         let report = block_on(sync(
             &lock,
-            &credential,
+            Some(&credential),
             source,
             &mut Files(files),
             &SyncOptions::default(),
@@ -250,7 +250,7 @@ fn files_that_are_not_part_of_the_vault_do_not_disturb_it() {
     let lock = block_on(WriterLock::acquire(&target, NOW, STALE, &mut rng)).unwrap();
     let report = block_on(sync(
         &lock,
-        &credential,
+        Some(&credential),
         source,
         &mut Files(vec![("a".into(), b"data".to_vec())]),
         &SyncOptions::default(),
@@ -284,7 +284,7 @@ fn a_damaged_pack_on_disk_is_skipped_and_the_rest_stays_readable() {
     let lock = block_on(WriterLock::acquire(&target, NOW, STALE, &mut rng)).unwrap();
     block_on(sync(
         &lock,
-        &credential,
+        Some(&credential),
         source,
         &mut Files(vec![
             ("a".into(), bytes(1, 1000)),

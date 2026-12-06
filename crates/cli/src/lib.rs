@@ -1,24 +1,21 @@
-//! The `nilperit` program: a personal backup into an encrypted, versioned,
-//! deduplicated vault.
+//! The `nilperit` program: a personal backup into a journal of plain, versioned,
+//! deduplicated history.
 //!
-//! The program is a thin layer. It reads the arguments and the keys, calls the
+//! The program is a thin layer. It reads the arguments, calls the
 //! libraries (`nilperit-writer`, `nilperit-reader`, `nilperit-target-fs`), and writes
 //! what the person needs to see. [`run`] takes everything from outside (arguments,
-//! environment, input, output, randomness), so that the tests can run it in the process.
+//! environment, output, randomness), so that the tests can run it in the process.
 //!
-//! Output rules (AGENTS.md): errors never contain keys, the recovery phrase or content.
+//! Output rules (AGENTS.md): errors never contain keys or content.
 //! File names appear only as direct output to the person.
 
 mod cli;
 mod commands;
-pub mod credential;
 mod display;
 mod environment;
 mod error;
 mod exec;
-mod phrase;
 mod progress;
-mod secret_file;
 
 pub use environment::Environment;
 pub use error::CliError;
@@ -28,7 +25,7 @@ use clap::Parser;
 use cli::{Cli, Command};
 use nilperit_crypto::CryptoRng;
 use std::ffi::OsString;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::process::ExitCode;
 
 /// Runs the program with the given arguments (the first is the name of the program).
@@ -39,7 +36,6 @@ use std::process::ExitCode;
 pub fn run<R: CryptoRng>(
     args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
     env: &Environment,
-    stdin: &mut dyn BufRead,
     out: &mut dyn Write,
     err: &mut (dyn Write + Send),
     rng: &mut R,
@@ -58,12 +54,10 @@ pub fn run<R: CryptoRng>(
         }
     };
     let result = match cli.command {
-        Command::Init(args) => {
-            commands::init::run(&args, env, out, rng).map(|()| ExitCode::SUCCESS)
-        }
+        Command::Init(args) => commands::init::run(&args, out, rng).map(|()| ExitCode::SUCCESS),
         Command::Sync(args) => commands::sync::run(&args, env, out, err, rng),
-        Command::Ls(args) => commands::ls::run(&args, env, stdin, out, err),
-        Command::Restore(args) => commands::restore::run(&args, env, stdin, out, err),
+        Command::Ls(args) => commands::ls::run(&args, env, out, err),
+        Command::Restore(args) => commands::restore::run(&args, env, out, err),
     };
     match result {
         Ok(code) => code,
