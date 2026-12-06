@@ -7,7 +7,7 @@
 use nilperit_fuzz::checks::{Check, TARGETS};
 use nilperit_fuzz::fixtures_for_tests::unhex;
 use nilperit_fuzz::mutate::{Rng, mutate};
-use nilperit_fuzz::seeds::{A8_PACK, A8_TABLE, a8_pack_from_seed, seeds};
+use nilperit_fuzz::seeds::{A8_PACK, a8_pack_from_seed, seeds};
 
 fn budget() -> u64 {
     std::env::var("NILPERIT_MUTATIONS")
@@ -113,17 +113,6 @@ fn the_pack_of_the_seed_is_the_pack_of_appendix_a8() {
     // The checks make the pack of A.8 byte for byte from its parts. The vector was made
     // with other software, so this shows that the seed is real and not our own invention.
     assert_eq!(a8_pack_from_seed(), unhex(A8_PACK));
-}
-
-// Pending: the pivot (ADR 0020, 0021) changed A.8 in format.md (a new pack header, plain object
-// IDs). The seeds still follow the earlier design. The step of the code plan that adds the cipher
-// suite to the pack header makes the seeds from the new A.8 and A.12, and removes this `ignore`.
-#[test]
-#[ignore = "pending: format.md A.8 follows the cipher suite design, the seeds do not yet"]
-fn the_hexadecimal_text_of_the_seeds_is_in_the_format_document() {
-    let document = include_str!("../../../docs/format.md");
-    assert!(document.contains(A8_PACK), "A.8.5 is not in format.md");
-    assert!(document.contains(A8_TABLE), "A.8.3 is not in format.md");
 }
 
 #[test]

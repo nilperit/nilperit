@@ -74,7 +74,7 @@ nilperit-node, nilperit (the program)
 - Use widely used, well-reviewed crypto crates (RustCrypto, `blake3`). Check the audit status of a crate before it handles key material, and record it in the pull request (current known status: `docs/decisions/0012-post-quantum-hybrid.md`). Never implement cryptographic primitives yourself.
 - Add tests with every change. For format code, add round-trip and test-vector tests. Code that reads bytes that are not trusted (a decoder, a parser of a file of a vault) gets a check in `crates/fuzz` and a fuzz target in `fuzz/` (see `fuzz/README.md`), and an input that a fuzzer found goes to `crates/fuzz/regressions/`.
 - Tests run on Linux, Windows and macOS (CI). A test must not assume the separator of a path of the system (a native ID and a path of the vault always use `/`), a name that every file system accepts (Windows has other rules, and macOS refuses a name that is not valid UTF-8), or Unix permission bits. Put what is only true on Unix behind `#[cfg(unix)]`, and what is not true on macOS behind `#[cfg(not(target_os = "macos"))]`.
-- Make a test vector with an implementation other than the one under test (for example a Python script), so that it checks the specification and not only the code. Check that the hex in `docs/format.md` is the hex that the tests use.
+- Make a test vector with an implementation other than the one under test (for example a Python script), so that it checks the specification and not only the code. Keep each vector of Appendix A of `docs/format.md` in a file in `crates/fuzz/vectors/`; the test `format_vectors` checks that the document and the files are the same, and tests of the code read the files.
 
 ## Documentation conventions
 
