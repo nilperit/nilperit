@@ -18,7 +18,6 @@ path = "src/main.rs"
 
 [dependencies]
 nilperit-format.workspace = true
-nilperit-crypto.workspace = true
 nilperit-reader.workspace = true
 nilperit-journal.workspace = true
 nilperit-target-fs.workspace = true
@@ -26,6 +25,11 @@ nilperit-collector-fs.workspace = true
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
 rand_core = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+# The tests make a sealed vault, to show that the commands refuse it.
+nilperit-crypto.workspace = true
+nilperit-vault.workspace = true
 
 [lints]
 workspace = true

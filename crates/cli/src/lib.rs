@@ -23,7 +23,7 @@ pub use progress::ProgressMode;
 
 use clap::Parser;
 use cli::{Cli, Command};
-use nilperit_crypto::CryptoRng;
+use rand_core::CryptoRng;
 use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;

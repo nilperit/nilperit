@@ -8,12 +8,12 @@ use crate::error::CliError;
 use crate::exec::block_on;
 use crate::progress::{Status, with_reporter};
 use nilperit_collector_fs::{FolderConnector, Symlinks};
-use nilperit_crypto::CryptoRng;
 use nilperit_journal::{
     Counts, FailedItem, LockError, Progress, SyncOptions, SyncReport, WriterLock, source_id,
     sync_with_progress,
 };
 use nilperit_target_fs::FsTarget;
+use rand_core::CryptoRng;
 use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -80,7 +80,6 @@ pub fn run<R: CryptoRng>(
     let result = with_reporter(err, env.progress, |reporter| {
         block_on(sync_with_progress(
             &lock,
-            None,
             source,
             &mut connector,
             &SyncOptions::default(),

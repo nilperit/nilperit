@@ -245,7 +245,7 @@ fn sync_needs_no_credential_and_refuses_a_sealed_vault() {
     let vault = dir.0.join("vault");
     let seed = nilperit_crypto::RootSeed::from_bytes([7; 32]);
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    block_on(nilperit_journal::create_vault(
+    block_on(nilperit_vault::create_vault(
         &FsTarget::new(&vault),
         &seed,
         &mut rng,

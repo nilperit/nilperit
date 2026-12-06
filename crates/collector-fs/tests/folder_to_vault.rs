@@ -2,11 +2,8 @@
 //! the restore are all real folders. This is the first working system, in a test.
 
 use nilperit_collector_fs::{FolderConnector, Symlinks};
-use nilperit_crypto::RootSeed;
 use nilperit_format::SourceId;
-use nilperit_journal::{
-    Credential, SyncOptions, SyncReport, WriterLock, create_vault, source_id, sync,
-};
+use nilperit_journal::{SyncOptions, SyncReport, WriterLock, create_journal, source_id, sync};
 use nilperit_reader::Vault;
 use nilperit_target_fs::FsTarget;
 use std::collections::BTreeMap;
@@ -118,25 +115,19 @@ type Restored = (Vec<u8>, Option<Vec<u8>>);
 
 /// A vault on disk, with a node and a source.
 struct Setup {
-    seed: RootSeed,
     target: FsTarget,
-    credential: Credential,
     source: SourceId,
     rng: TestRng,
 }
 
 impl Setup {
     fn new(vault: &Path) -> Self {
-        let seed = RootSeed::from_bytes([7; 32]);
         let target = FsTarget::new(vault);
         let mut rng = TestRng(1);
-        block_on(create_vault(&target, &seed, &mut rng)).unwrap();
-        let credential = Credential::from_seed(&seed);
+        block_on(create_journal(&target, &mut rng)).unwrap();
         let source = source_id("photos").unwrap();
         Self {
-            seed,
             target,
-            credential,
             source,
             rng,
         }
@@ -146,7 +137,6 @@ impl Setup {
         let lock = block_on(WriterLock::acquire(&self.target, now, STALE, &mut self.rng)).unwrap();
         let report = block_on(sync(
             &lock,
-            Some(&self.credential),
             self.source,
             connector,
             &SyncOptions::default(),
@@ -160,11 +150,7 @@ impl Setup {
 
     /// What a restore finds: native ID, bytes and metadata of each item.
     fn read_all(&self) -> BTreeMap<Vec<u8>, Restored> {
-        let vault = block_on(Vault::open(
-            self.target.clone(),
-            nilperit_crypto::Keys::from_seed(&self.seed),
-        ))
-        .unwrap();
+        let vault = block_on(Vault::open_journal(self.target.clone())).unwrap();
         let index = block_on(vault.scan_packs()).unwrap();
         assert!(index.skipped().is_empty());
         let snapshots = block_on(vault.read_snapshots()).unwrap();
@@ -444,7 +430,6 @@ fn a_file_that_goes_while_the_run_reads_it_counts_as_deleted() {
     .unwrap();
     let report = block_on(sync(
         &lock,
-        Some(&setup.credential),
         setup.source,
         &mut racing,
         &SyncOptions::default(),

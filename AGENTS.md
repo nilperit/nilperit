@@ -43,7 +43,7 @@ These are the choices that the maintainers made again and again. Follow them whe
 
 ## Workspace layout
 
-Strict one-way dependencies (ADR 0014, to be updated by ADR 0020). This is the target. The crates are renamed in a later step of the code plan in `docs/roadmap.md`. Until then `nilperit-journal` is `nilperit-journal`, and `nilperit-collector-*` is `nilperit-connector-*`.
+Strict one-way dependencies (ADR 0014, ADR 0020):
 
 ```
 nilperit-format, nilperit-crypto   (no I/O; must build for wasm32)
@@ -53,13 +53,13 @@ nilperit-reader ──────────► nilperit-wasm, nilperit-recove
         ▼
 nilperit-journal
         ▼
-nilperit-collector-*, nilperit-vault, nilperit-exporter
+nilperit-collector-*, nilperit-target-fs, nilperit-vault, nilperit-exporter (later)
         ▼
-nilperit-node, nilperit (the program)
+nilperit-node (later), nilperit (the program)
 ```
 
-- `nilperit-crypto` is used only by the vault, the exporter and the reader-only side (`nilperit-recover`, `nilperit-wasm`). The journal path needs no key. The reader reaches the keys through the `Keyring` trait of `nilperit-format`, which `nilperit-crypto` implements, and with `none` built in. It must not link `nilperit-crypto` itself (`scripts/check-layering.sh` checks this). All hashes of the format use no key (`nilperit_format::hash`), so a journal needs no keyring: the reader opens it with `NoKeys`.
-- `nilperit-fuzz` (the checks for the mutation tests and the fuzzers) is above the journal (today the writer). Nothing that ships may depend on it.
+- `nilperit-crypto` is used only by the vault, the exporter (later) and the reader-only side (`nilperit-recover`, `nilperit-wasm`, later). The journal, the collectors and the file-system target must not link it or the vault (`scripts/check-layering.sh` checks this): a journal has no key. The vault seals the packs of the journal's pack builder through the `PackCipher` trait. The reader reaches the keys through the `Keyring` trait of `nilperit-format`, which `nilperit-crypto` implements, and with `none` built in. It must not link `nilperit-crypto` itself (`scripts/check-layering.sh` checks this). All hashes of the format use no key (`nilperit_format::hash`), so a journal needs no keyring: the reader opens it with `NoKeys`.
+- `nilperit-fuzz` (the checks for the mutation tests and the fuzzers) is above the journal. Nothing that ships may depend on it.
 - Never add a dependency that points "upward" (for example reader → writer).
 - `nilperit-format`, `nilperit-crypto` and `nilperit-reader` must build for `wasm32-unknown-unknown`.
 - `nilperit-format`, `nilperit-crypto` and `nilperit-reader` must not depend on network clients, OAuth crates or a specific async runtime (such as tokio). Async traits are allowed in the reader, so the browser can use async `fetch` behind the storage trait.

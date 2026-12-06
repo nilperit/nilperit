@@ -14,7 +14,6 @@ nilperit-journal.workspace = true
 
 [dev-dependencies]
 nilperit-format.workspace = true
-nilperit-crypto.workspace = true
 # Only for the random number generator of the tests.
 x-wing = { version = "0.1.1", default-features = false, features = ["zeroize"] }
 

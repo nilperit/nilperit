@@ -13,7 +13,6 @@ nilperit-journal.workspace = true
 
 [dev-dependencies]
 nilperit-format.workspace = true
-nilperit-crypto.workspace = true
 nilperit-reader.workspace = true
 nilperit-target-fs = { path = "../target-fs" }
 # Only for the random number generator of the tests.

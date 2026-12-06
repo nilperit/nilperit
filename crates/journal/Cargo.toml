@@ -1,6 +1,6 @@
 [package]
 name = "nilperit-journal"
-description = "Chunking, packs, commits, retention and sweep for a NilPerit vault"
+description = "The NilPerit journal: chunking, packs, commits and the engine that takes items into a journal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,13 +11,9 @@ publish.workspace = true
 [dependencies]
 nilperit-reader.workspace = true
 nilperit-format.workspace = true
-nilperit-crypto.workspace = true
+rand_core = { version = "0.10", default-features = false }
 blake3 = { version = "1", default-features = false }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
-
-[dev-dependencies]
-# Only for the random number generator of the tests.
-x-wing = { version = "0.1.1", default-features = false, features = ["zeroize"] }
 
 [lints]
 workspace = true

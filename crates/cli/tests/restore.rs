@@ -130,7 +130,6 @@ fn sync_items(made: &Made, name: &str, items: Vec<(&[u8], &[u8])>) -> SourceId {
     );
     block_on(sync(
         &lock,
-        None,
         source,
         &mut connector,
         &SyncOptions::default(),

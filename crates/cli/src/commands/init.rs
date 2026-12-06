@@ -3,9 +3,9 @@
 use crate::cli::InitArgs;
 use crate::error::CliError;
 use crate::exec::block_on;
-use nilperit_crypto::CryptoRng;
 use nilperit_journal::create_journal;
 use nilperit_target_fs::FsTarget;
+use rand_core::CryptoRng;
 use std::io::Write;
 
 /// Makes a journal in the folder (format.md 7.4.1). A journal has no key, no recovery phrase
